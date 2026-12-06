@@ -196,3 +196,136 @@ function testConfig() {
   });
   Logger.log('All DevBridge checks passed.');
 }
+
+// --- Thin Web App API (scoped strictly to DEVBRIDGE_ROOT_FOLDER_ID) ---
+
+function jsonOut_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function safeEq_(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function checkApiToken_(token) {
+  const expected = PropertiesService.getScriptProperties().getProperty('API_TOKEN');
+  if (!expected) return 'API_TOKEN is not configured in Script Properties.';
+  if (!token || !safeEq_(String(token), expected)) return 'Unauthorized.';
+  return null;
+}
+
+function splitRelPath_(rawPath) {
+  const clean = String(rawPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!clean) return [];
+  const parts = clean.split('/');
+  for (let i = 0; i < parts.length; i++) {
+    if (!parts[i] || parts[i] === '.' || parts[i] === '..') throw new Error('Invalid path segment: ' + rawPath);
+  }
+  return parts;
+}
+
+function findFolderByPath_(root, parts) {
+  let cur = root;
+  for (let i = 0; i < parts.length; i++) {
+    const it = cur.getFoldersByName(parts[i]);
+    if (!it.hasNext()) return null;
+    cur = it.next();
+  }
+  return cur;
+}
+
+function doGet(e) {
+  try {
+    const params = (e && e.parameter) || {};
+    const authErr = checkApiToken_(params.token);
+    if (authErr) return jsonOut_({ ok: false, error: authErr });
+
+    const rootId = PropertiesService.getScriptProperties().getProperty('DEVBRIDGE_ROOT_FOLDER_ID');
+    if (!rootId) return jsonOut_({ ok: false, error: 'DEVBRIDGE_ROOT_FOLDER_ID not set.' });
+    const root = DriveApp.getFolderById(rootId);
+    const action = params.action || 'list';
+    const parts = splitRelPath_(params.path || '');
+
+    if (action === 'list') {
+      const folder = findFolderByPath_(root, parts);
+      if (!folder) return jsonOut_({ ok: false, error: 'Folder not found: ' + (params.path || '/') });
+      const folders = [];
+      const fIt = folder.getFolders();
+      while (fIt.hasNext()) folders.push(fIt.next().getName());
+      const files = [];
+      const fileIt = folder.getFiles();
+      while (fileIt.hasNext()) {
+        const f = fileIt.next();
+        files.push({ name: f.getName(), size: f.getSize(), mimeType: f.getMimeType(), updated: f.getLastUpdated().toISOString() });
+      }
+      folders.sort();
+      files.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+      return jsonOut_({ ok: true, path: parts.join('/'), folders: folders, files: files });
+    }
+
+    if (action === 'get') {
+      if (parts.length === 0) return jsonOut_({ ok: false, error: 'Missing file path.' });
+      const fileName = parts[parts.length - 1];
+      const folder = findFolderByPath_(root, parts.slice(0, -1));
+      if (!folder) return jsonOut_({ ok: false, error: 'Folder not found.' });
+      const it = folder.getFilesByName(fileName);
+      if (!it.hasNext()) return jsonOut_({ ok: false, error: 'File not found: ' + parts.join('/') });
+      const file = it.next();
+      const maxGetBytes = 15 * 1024 * 1024;
+      if (file.getSize() > maxGetBytes) return jsonOut_({ ok: false, error: 'File too large for Web App API (>15MB).' });
+      const b64 = Utilities.base64Encode(file.getBlob().getBytes());
+      return jsonOut_({ ok: true, path: parts.join('/'), name: file.getName(), size: file.getSize(), mimeType: file.getMimeType(), encoding: 'base64', content: b64 });
+    }
+
+    return jsonOut_({ ok: false, error: 'Unknown action: ' + action });
+  } catch (err) {
+    return jsonOut_({ ok: false, error: String(err && err.message ? err.message : err) });
+  }
+}
+
+function doPost(e) {
+  try {
+    const body = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {};
+    const token = body.token || (e && e.parameter && e.parameter.token);
+    const authErr = checkApiToken_(token);
+    if (authErr) return jsonOut_({ ok: false, error: authErr });
+
+    const props = PropertiesService.getScriptProperties();
+    const rootId = props.getProperty('DEVBRIDGE_ROOT_FOLDER_ID');
+    const repoMapRaw = props.getProperty('REPO_MAP_JSON');
+    const maxBytes = Number(props.getProperty('MAX_PATCH_BYTES')) || DEFAULT_MAX_PATCH_BYTES;
+    if (!rootId || !repoMapRaw) return jsonOut_({ ok: false, error: 'Missing DEVBRIDGE_ROOT_FOLDER_ID or REPO_MAP_JSON.' });
+
+    const action = body.action || 'push_patch';
+    if (action !== 'push_patch') return jsonOut_({ ok: false, error: 'Unsupported action: ' + action });
+
+    const project = String(body.project || '');
+    const repoMap = JSON.parse(repoMapRaw);
+    if (!Object.prototype.hasOwnProperty.call(repoMap, project)) {
+      return jsonOut_({ ok: false, error: 'Unknown project: ' + project });
+    }
+    const name = String(body.name || '');
+    if (!/^[A-Za-z0-9._-]+\.(patch|md|txt)$/i.test(name)) {
+      return jsonOut_({ ok: false, error: 'Invalid filename (must be safe .patch/.md/.txt): ' + name });
+    }
+    const rawContent = body.encoding === 'base64'
+      ? Utilities.newBlob(Utilities.base64Decode(String(body.content || ''))).getDataAsString('UTF-8')
+      : String(body.content || '');
+    const byteLen = Utilities.newBlob(rawContent).getBytes().length;
+    if (byteLen === 0 || byteLen > maxBytes) {
+      return jsonOut_({ ok: false, error: 'Invalid patch size: ' + byteLen + ' bytes (limit ' + maxBytes + ').' });
+    }
+
+    const root = DriveApp.getFolderById(rootId);
+    const outbox = getOrCreateSubfolder_(getOrCreateSubfolder_(root, project), 'outbox');
+    const created = outbox.createFile(name, rawContent, MimeType.PLAIN_TEXT);
+    const dispatched = body.dispatch === true;
+    if (dispatched) pollOutboxes();
+    return jsonOut_({ ok: true, project: project, name: created.getName(), id: created.getId(), size: byteLen, dispatched: dispatched });
+  } catch (err) {
+    return jsonOut_({ ok: false, error: String(err && err.message ? err.message : err) });
+  }
+}

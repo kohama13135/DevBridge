@@ -6,6 +6,7 @@
 #   bash cloud-bootstrap.sh digest [workdir] [max_lines_per_md]
 #   bash cloud-bootstrap.sh pack [workdir] [output.patch]
 #   bash cloud-bootstrap.sh tools [slim|core|<path-to-tar.gz>]
+#   bash cloud-bootstrap.sh drive <ls|get|push> [args...]
 #   bash cloud-bootstrap.sh status [workdir]
 set -euo pipefail
 
@@ -302,11 +303,75 @@ cmd_status() {
   git -C "$workdir" diff --stat
 }
 
+cmd_drive() {
+  local sub="${1:-}"
+  shift || true
+  local api_url="${DEVBRIDGE_API_URL:-}" api_token="${DEVBRIDGE_API_TOKEN:-}"
+  [[ -n "$api_url" && -n "$api_token" ]] || die "set DEVBRIDGE_API_URL and DEVBRIDGE_API_TOKEN first"
+  command -v curl >/dev/null 2>&1 || die "curl is required"
+  command -v python3 >/dev/null 2>&1 || die "python3 is required"
+
+  case "$sub" in
+    ls)
+      local rel="${1:-}"
+      curl -fsSL --connect-timeout 10 --max-time 60 -G "$api_url" \
+        --data-urlencode "token=$api_token" \
+        --data-urlencode "action=list" \
+        --data-urlencode "path=$rel" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if not d.get("ok"): sys.exit("error: " + str(d.get("error", "unknown")))
+for f in d.get("folders", []): print(f + "/")
+for f in d.get("files", []): print(f"{f[\"name\"]}\t{f[\"size\"]}B\t{f[\"updated\"]}")
+'
+      ;;
+    get)
+      local rel="${1:-}" out="${2:-}"
+      [[ -n "$rel" ]] || die "Usage: drive get <path> [output_file]"
+      [[ -n "$out" ]] || out="$(basename "$rel")"
+      curl -fsSL --connect-timeout 10 --max-time 60 -G "$api_url" \
+        --data-urlencode "token=$api_token" \
+        --data-urlencode "action=get" \
+        --data-urlencode "path=$rel" | python3 -c '
+import base64, json, sys
+d = json.load(sys.stdin)
+if not d.get("ok"): sys.exit("error: " + str(d.get("error", "unknown")))
+data = base64.b64decode(d["content"])
+out = sys.argv[1]
+with open(out, "wb") as fp: fp.write(data)
+print(f"downloaded: {out} ({len(data)}B)")
+' "$out"
+      ;;
+    push)
+      local project="${1:-}" patch_file="${2:-}" dispatch="false"
+      [[ -n "$project" && -f "$patch_file" ]] || die "Usage: drive push <project> <patch_file> [--dispatch]"
+      [[ "${3:-}" == "--dispatch" ]] && dispatch="true"
+      local payload
+      payload="$(python3 -c '
+import base64, json, os, sys
+with open(sys.argv[3], "rb") as fp: b64 = base64.b64encode(fp.read()).decode("ascii")
+print(json.dumps({"token": sys.argv[1], "action": "push_patch", "project": sys.argv[2], "name": os.path.basename(sys.argv[3]), "encoding": "base64", "content": b64, "dispatch": sys.argv[4] == "true"}))
+' "$api_token" "$project" "$patch_file" "$dispatch")"
+      curl -fsSL --connect-timeout 10 --max-time 60 -X POST -H "Content-Type: application/json" \
+        --data-binary "$payload" "$api_url" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if not d.get("ok"): sys.exit("error: " + str(d.get("error", "unknown")))
+print(f"uploaded: {d[\"project\"]}/outbox/{d[\"name\"]} ({d[\"size\"]}B, dispatched={d[\"dispatched\"]})")
+'
+      ;;
+    *)
+      die "Usage: bash cloud-bootstrap.sh drive <ls [path]|get <path> [out]|push <project> <patch> [--dispatch]>"
+      ;;
+  esac
+}
+
 case "${1:-}" in
   init) shift; cmd_init "$@" ;;
   ready) shift; cmd_ready "$@" ;;
   digest) shift; cmd_digest "$@" ;;
   pack) shift; cmd_pack "$@" ;;
+  drive) shift; cmd_drive "$@" ;;
   tools)
     shift
     if [[ -n "${1:-}" && -f "${1:-}" ]]; then
@@ -317,7 +382,7 @@ case "${1:-}" in
     ;;
   status) shift; cmd_status "$@" ;;
   *)
-    echo "Usage: bash cloud-bootstrap.sh <init|digest|pack|tools|status> [args...]" >&2
+    echo "Usage: bash cloud-bootstrap.sh <init|ready|digest|pack|drive|tools|status> [args...]" >&2
     exit 1
     ;;
 esac
