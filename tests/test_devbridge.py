@@ -294,9 +294,12 @@ class EnvPackTests(unittest.TestCase):
             self.assertEqual(manifest["cli_binaries"], ["lizard"])
 
             out_dir = home / "out"
-            written = self.mod.write_env_pack(out_dir, core, skills, manifest)
+            written, changed1 = self.mod.write_env_pack(out_dir, core, skills, manifest)
             self.assertEqual(len(written), 3)
+            self.assertEqual(changed1, 3)
             self.assertTrue(all(p.is_file() for p in written))
+            _, changed2 = self.mod.write_env_pack(out_dir, core, skills, manifest)
+            self.assertEqual(changed2, 0)
 
 
 if __name__ == "__main__":

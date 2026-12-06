@@ -172,17 +172,50 @@ def build_env_pack(
     return core_md, skills_md, manifest
 
 
-def write_env_pack(out_dir: Path, core_md: str, skills_md: str, manifest: dict[str, object]) -> list[Path]:
+def _write_if_changed(path: Path, content: str) -> bool:
+    if path.is_file() and path.read_text(encoding="utf-8", errors="replace") == content:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8", newline="\n")
+    return True
+
+
+def find_gdrive_env_dir(folder_name: str = "_env") -> Path | None:
+    for letter in "GFEDHIJKLMNOPQRSTUVWXYZ":
+        for drive_root in (f"{letter}:\\マイドライブ\\DevBridge", f"{letter}:\\My Drive\\DevBridge"):
+            p = Path(drive_root)
+            if p.is_dir():
+                return p / folder_name
+    return None
+
+
+def write_env_pack(
+    out_dir: Path,
+    core_md: str,
+    skills_md: str,
+    manifest: dict[str, object],
+    *,
+    mirror_files: dict[str, str] | None = None,
+) -> tuple[list[Path], int]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = [
         out_dir / "antigravity-env-core.md",
         out_dir / "antigravity-env-skills.md",
         out_dir / "env-manifest.json",
     ]
-    written[0].write_text(core_md, encoding="utf-8", newline="\n")
-    written[1].write_text(skills_md, encoding="utf-8", newline="\n")
-    written[2].write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    return written
+    changed = 0
+    if _write_if_changed(written[0], core_md):
+        changed += 1
+    if _write_if_changed(written[1], skills_md):
+        changed += 1
+    if mirror_files:
+        for rel_path, content in mirror_files.items():
+            if _write_if_changed(out_dir / "md" / rel_path, content):
+                changed += 1
+    if changed > 0 or not written[2].is_file():
+        written[2].write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        changed += 1
+    return written, changed
 
 
 def upload_via_gdrive(files: list[Path], root_folder_id: str, folder_name: str = "_env") -> str:
@@ -202,14 +235,16 @@ def upload_via_gdrive(files: list[Path], root_folder_id: str, folder_name: str =
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Export sanitized Antigravity Environment Pack for other AIs.")
-    parser.add_argument("--output-dir", type=Path, default=Path(".devbridge-env"), help="Output directory (default: .devbridge-env)")
+    parser.add_argument("--output-dir", type=Path, help="Output directory (default: auto-detected Google Drive DevBridge/_env or .devbridge-env)")
     parser.add_argument("--upload-root-id", help="Google Drive DevBridge root folder ID to upload into _env/")
     parser.add_argument("--folder-name", default="_env", help="Subfolder name under DevBridge root (default: _env)")
     args = parser.parse_args()
 
+    out_dir = args.output_dir or find_gdrive_env_dir(args.folder_name) or Path(".devbridge-env")
     core_md, skills_md, manifest = build_env_pack()
-    written = write_env_pack(args.output_dir, core_md, skills_md, manifest)
-    print(f"exported {len(written)} files to {args.output_dir} (core={manifest['core_bytes']}B, skills={manifest['skills_bytes']}B)")
+    written, changed = write_env_pack(out_dir, core_md, skills_md, manifest)
+    status = f"updated {changed} file(s)" if changed else "up-to-date (no changes)"
+    print(f"{status} in {out_dir} (core={manifest['core_bytes']}B, skills={manifest['skills_bytes']}B)")
 
     if args.upload_root_id:
         try:
