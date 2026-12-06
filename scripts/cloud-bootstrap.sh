@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # DevBridge Linux Cloud Bootstrap (Cloud Antigravity / Gemini Task / AI Studio Build)
 # Usage:
-#   bash cloud-bootstrap.sh init <latest-main.zip> [workdir] [--tools slim|core|minimal|full]
+#   bash cloud-bootstrap.sh init <latest-main.zip> [workdir] [--tools slim|core] [--bundle <tar.gz>]
 #   bash cloud-bootstrap.sh pack [workdir] [output.patch]
-#   bash cloud-bootstrap.sh tools [slim|core|minimal|full]
+#   bash cloud-bootstrap.sh tools [slim|core|<path-to-tar.gz>]
 #   bash cloud-bootstrap.sh status [workdir]
 set -euo pipefail
 
@@ -31,6 +31,15 @@ install_bundle_tarball() {
   fi
   rm -rf "$bin_dir/.bundle-meta"
   chmod +x "$bin_dir"/* 2>/dev/null || true
+  if [[ "$bin_dir" != "/usr/local/bin" && -d /usr/local/bin && -w /usr/local/bin ]]; then
+    local f name target
+    for f in "$bin_dir"/*; do
+      if [[ ! -x "$f" || ! -f "$f" ]]; then continue; fi
+      name="$(basename "$f")"
+      target="/usr/local/bin/$name"
+      if [[ ! -e "$target" || -L "$target" ]]; then ln -sf "$f" "$target"; fi
+    done
+  fi
   export PATH="$bin_dir:$PATH"
   echo "installed offline bundle from $tarball into $bin_dir"
 }
@@ -127,6 +136,7 @@ cmd_pack() {
   bytes=$(wc -c < "$out" | tr -d ' ')
   (( bytes > 0 )) || die "generated patch is empty"
   (( bytes <= MAX_PATCH_BYTES )) || die "patch too large: ${bytes}B > ${MAX_PATCH_BYTES}B"
+  git -C "$workdir" apply --check --reverse "$out" || die "generated patch failed reverse-apply check"
   echo "created: $out (${bytes}B) -> upload to DevBridge/<Repo>/outbox/"
 }
 
@@ -140,7 +150,14 @@ cmd_status() {
 case "${1:-}" in
   init) shift; cmd_init "$@" ;;
   pack) shift; cmd_pack "$@" ;;
-  tools) shift; install_tools "${1:-slim}" ;;
+  tools)
+    shift
+    if [[ -n "${1:-}" && -f "${1:-}" ]]; then
+      install_tools "core" "$1"
+    else
+      install_tools "${1:-core}" "${2:-}"
+    fi
+    ;;
   status) shift; cmd_status "$@" ;;
   *)
     echo "Usage: bash cloud-bootstrap.sh <init|pack|tools|status> [args...]" >&2

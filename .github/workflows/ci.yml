@@ -21,3 +21,5 @@ jobs:
         run: python -B -m unittest discover -s tests -v
       - name: Check self-install drift
         run: python scripts/install_to_repo.py . --check
+      - name: ShellCheck cloud-bootstrap.sh
+        run: shellcheck scripts/cloud-bootstrap.sh

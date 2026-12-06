@@ -78,9 +78,12 @@ Attach `_env/antigravity-env-linux.md` + `<Repo>/snapshot/<Repo>__overview.md` (
 
 
 def sanitize_text(text: str, home_dir: Path | None = None) -> str:
-    home = str((home_dir or Path.home()).resolve())
-    home_fwd = home.replace("\\", "/")
-    out = text.replace(home, "~").replace(home_fwd, "~")
+    raw_home = str(home_dir) if home_dir is not None else str(Path.home().resolve())
+    candidates = {raw_home, raw_home.replace("\\", "/"), raw_home.replace("/", "\\")}
+    out = text
+    for h in sorted(candidates, key=len, reverse=True):
+        if h:
+            out = out.replace(h, "~")
     for pattern, repl in SECRET_PATTERNS:
         out = pattern.sub(repl, out)
     return out
