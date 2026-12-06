@@ -2,6 +2,7 @@
 # DevBridge Linux Cloud Bootstrap (Cloud Antigravity / Gemini Task / AI Studio Build)
 # Usage:
 #   bash cloud-bootstrap.sh init <zip|owner/repo[@branch]|github-url> [workdir] [--tools slim|core] [--bundle <tar.gz>] [--digest]
+#   bash cloud-bootstrap.sh ready [workdir] [--tools slim|core] [--bundle <tar.gz>]
 #   bash cloud-bootstrap.sh digest [workdir] [max_lines_per_md]
 #   bash cloud-bootstrap.sh pack [workdir] [output.patch]
 #   bash cloud-bootstrap.sh tools [slim|core|<path-to-tar.gz>]
@@ -75,13 +76,13 @@ stream_remote_bundle() {
   command -v curl >/dev/null 2>&1 || return 1
   mkdir -p "$bin_dir"
   if command -v zstd >/dev/null 2>&1; then
-    if curl -fsSL "${TOOLS_BUNDLE_BASE}/${mode}-linux-x86_64.tar.zst" 2>/dev/null | zstd -d -q | tar -xf - -C "$bin_dir"; then
+    if curl -fsSL --connect-timeout 10 --max-time 60 "${TOOLS_BUNDLE_BASE}/${mode}-linux-x86_64.tar.zst" 2>/dev/null | zstd -d -q | tar -xf - -C "$bin_dir"; then
       finalize_bin_dir "$bin_dir" "$mode"
       echo "installed antigravity-cloud-tools (--$mode, stream .tar.zst) into $bin_dir"
       return 0
     fi
   fi
-  if curl -fsSL "${TOOLS_BUNDLE_BASE}/${mode}-linux-x86_64.tar.gz" 2>/dev/null | tar -xzf - -C "$bin_dir"; then
+  if curl -fsSL --connect-timeout 10 --max-time 60 "${TOOLS_BUNDLE_BASE}/${mode}-linux-x86_64.tar.gz" 2>/dev/null | tar -xzf - -C "$bin_dir"; then
     finalize_bin_dir "$bin_dir" "$mode"
     echo "installed antigravity-cloud-tools (--$mode, stream .tar.gz) into $bin_dir"
     return 0
@@ -135,7 +136,7 @@ install_tools() {
   else
     local tmp="/tmp/antigravity-cloud-tools"
     rm -rf "$tmp"
-    git clone --depth 1 -q "$TOOLS_REPO.git" "$tmp"
+    git clone --depth 1 --single-branch -q "$TOOLS_REPO.git" "$tmp"
     bash "$tmp/install.sh" "--$mode" --fast
   fi
 }
@@ -178,7 +179,7 @@ clone_github_repo() {
     fi
   fi
   rm -rf "$dest"
-  local -a args=(clone --depth 1 -q)
+  local -a args=(clone --depth 1 --single-branch -q)
   [[ -n "$branch" ]] && args+=(--branch "$branch")
   git "${git_auth[@]}" "${args[@]}" "$url" "$dest"
 }
@@ -278,6 +279,22 @@ cmd_pack() {
   echo "created: $out (${bytes}B) -> upload to DevBridge/<Repo>/outbox/"
 }
 
+cmd_ready() {
+  local workdir="/tmp/devbridge-work" tools_mode="core" bundle_path=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --tools) tools_mode="${2:-core}"; shift 2 ;;
+      --bundle) bundle_path="${2:-}"; shift 2 ;;
+      *) workdir="$1"; shift ;;
+    esac
+  done
+  install_tools "$tools_mode" "$bundle_path" &
+  local tools_pid=$!
+  cmd_digest "$workdir"
+  wait "$tools_pid" || die "tool installation failed"
+  export PATH="$HOME/.local/bin:$PATH"
+}
+
 cmd_status() {
   local workdir="${1:-/tmp/devbridge-work}"
   [[ -d "$workdir/.git" ]] || die "not a DevBridge workdir: $workdir"
@@ -287,6 +304,7 @@ cmd_status() {
 
 case "${1:-}" in
   init) shift; cmd_init "$@" ;;
+  ready) shift; cmd_ready "$@" ;;
   digest) shift; cmd_digest "$@" ;;
   pack) shift; cmd_pack "$@" ;;
   tools)

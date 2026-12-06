@@ -10,11 +10,10 @@ https://github.com/kohama13135/DevBridge を /tmp/devbridge-work に浅く git c
 中の scripts/cloud-bootstrap.sh で core ツール導入と digest 出力をしてから作業を始めて。
 ```
 
-**コマンド直接実行（同等）:**
+**コマンド直接実行（初回・2回目以降どちらもエラーなし・並列高速起動）:**
 ```bash
-git clone --depth 1 https://github.com/kohama13135/DevBridge.git /tmp/devbridge-work \
-  && bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh tools core \
-  && bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh digest /tmp/devbridge-work
+if [ -d /tmp/devbridge-work/.git ]; then git -C /tmp/devbridge-work pull --ff-only -q; else git clone --depth 1 --single-branch -q https://github.com/kohama13135/DevBridge.git /tmp/devbridge-work; fi \
+  && bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh ready /tmp/devbridge-work --tools core
 ```
 
 - 他リポジトリ例: `https://github.com/kohama13135/Android-agy`
