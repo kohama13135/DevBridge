@@ -44,17 +44,16 @@ LINUX_PREAMBLE = """# Antigravity Environment Pack (Linux Cloud)
 Lightweight pack for ephemeral Linux `x86_64` cloud VMs (**Cloud Antigravity** Ubuntu 24.04, **Gemini Task** Debian 12, **Google AI Studio Build**).
 Windows-only rules and `.exe` lists are excluded to save tokens. Ignore any Windows/PowerShell-specific notes in global rules.
 
-## Cloud Quick Start
+## Cloud Quick Start (Google Drive 1-Stop, No GitHub Auth Needed)
 ```bash
-# 1. Install token-efficient Linux CLIs (2-3s)
-curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
+# 1. Unpack Drive snapshot/latest-main.zip + install offline CLI bundle from Drive _tools/
+bash cloud-bootstrap.sh init latest-main.zip /tmp/work --bundle core-linux-x86_64.tar.gz
 export PATH="$HOME/.local/bin:$PATH"
 
-# 2. Unpack Drive snapshot/latest-main.zip into a git baseline & pack changes for outbox/
-bash cloud-bootstrap.sh init latest-main.zip /tmp/work
-# ... edit files in /tmp/work ...
+# 2. Edit files in /tmp/work, then pack a validated .patch for Drive outbox/
 bash cloud-bootstrap.sh pack /tmp/work fix.patch
 ```
+(If no local `*-linux-x86_64.tar.gz` bundle is attached, `--tools core` falls back to GitHub automatically.)
 """
 
 WINDOWS_ONLY_RULE_PREFIXES = ("windows-", "ps-")
@@ -70,8 +69,8 @@ Attach `_env/antigravity-env-core.md` and `_env/workspace-index.md` as Gem knowl
 ## 2. Gemini Scheduled Actions (Daily Morning Brief)
 > Every morning at 8:30, check `@Google Docs` `DevBridge_Dashboard` and any Gmail messages with subject `[DevBridge] Patch failed`. Summarize active repos, latest commits, and any failed patches that need attention.
 
-## 3. Cloud Antigravity / Gemini Task (Linux VM Bootstrap)
-> Read `DevBridge/_env/antigravity-env-linux.md` from Google Drive first. Run `bash cloud-bootstrap.sh init <latest-main.zip> /tmp/work --tools slim` to set up the repo baseline and CLI tools. After making and verifying edits, run `bash cloud-bootstrap.sh pack /tmp/work` and save the `.patch` to `DevBridge/<Repo>/outbox/`.
+## 3. Cloud Antigravity / Gemini Task (Linux VM — Google Drive Only)
+> Read `DevBridge/_env/antigravity-env-linux.md` from Google Drive first. Run `bash cloud-bootstrap.sh init <latest-main.zip> /tmp/work --bundle <core-linux-x86_64.tar.gz>` (from `DevBridge/_tools/`) to unpack the repo and install CLI tools offline. After verifying edits, run `bash cloud-bootstrap.sh pack /tmp/work` and save the `.patch` to `DevBridge/<Repo>/outbox/`.
 
 ## 4. Google AI Studio (Minimal 2-File Context)
 Attach `_env/antigravity-env-linux.md` + `<Repo>/snapshot/<Repo>__overview.md` (only 2 files) before starting a design or review session.

@@ -13,11 +13,60 @@ TOOLS_RAW="https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools
 
 die() { echo "error: $*" >&2; exit 1; }
 
+install_bundle_tarball() {
+  local tarball="$1"
+  local bin_dir="${BIN_DIR:-$HOME/.local/bin}"
+  local lib_dir="$HOME/.local/lib/ai-kit"
+  local skill_dir="$HOME/.agents/skills/cloud-token-tools"
+  mkdir -p "$bin_dir"
+  tar -xzf "$tarball" -C "$bin_dir"
+  if [[ -d "$bin_dir/.bundle-meta/ai_kit" ]]; then
+    mkdir -p "$lib_dir"
+    rm -rf "$lib_dir/ai_kit"
+    mv "$bin_dir/.bundle-meta/ai_kit" "$lib_dir/ai_kit"
+  fi
+  if [[ -f "$bin_dir/.bundle-meta/SKILL.md" ]]; then
+    mkdir -p "$skill_dir"
+    mv "$bin_dir/.bundle-meta/SKILL.md" "$skill_dir/SKILL.md"
+  fi
+  rm -rf "$bin_dir/.bundle-meta"
+  chmod +x "$bin_dir"/* 2>/dev/null || true
+  export PATH="$bin_dir:$PATH"
+  echo "installed offline bundle from $tarball into $bin_dir"
+}
+
+find_local_bundle() {
+  local mode="${1:-core}" script_dir
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  local cand
+  for cand in \
+    "./${mode}-linux-x86_64.tar.gz" \
+    "$script_dir/${mode}-linux-x86_64.tar.gz" \
+    "$script_dir/../_tools/${mode}-linux-x86_64.tar.gz" \
+    "./core-linux-x86_64.tar.gz" \
+    "./slim-linux-x86_64.tar.gz"; do
+    if [[ -f "$cand" ]]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
 install_tools() {
-  local mode="${1:-slim}"
+  local mode="${1:-core}" bundle="${2:-}"
   export PATH="$HOME/.local/bin:$PATH"
   if command -v rg >/dev/null 2>&1 && command -v git-brief >/dev/null 2>&1; then
     echo "antigravity-cloud-tools already installed in $HOME/.local/bin"
+    return 0
+  fi
+  if [[ -n "$bundle" && -f "$bundle" ]]; then
+    install_bundle_tarball "$bundle"
+    return 0
+  fi
+  local local_bundle
+  if local_bundle="$(find_local_bundle "$mode")"; then
+    install_bundle_tarball "$local_bundle"
     return 0
   fi
   if command -v curl >/dev/null 2>&1 && curl -fsSL "$TOOLS_RAW" | bash -s -- "--$mode"; then
@@ -45,14 +94,15 @@ cmd_init() {
   local zip_path="${1:-}"
   [[ -n "$zip_path" && -f "$zip_path" ]] || die "usage: cloud-bootstrap.sh init <latest-main.zip> [workdir] [--tools slim|core]"
   shift
-  local workdir="/tmp/devbridge-work" tools_mode=""
+  local workdir="/tmp/devbridge-work" tools_mode="" bundle_path=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --tools) tools_mode="${2:-slim}"; shift 2 ;;
+      --tools) tools_mode="${2:-core}"; shift 2 ;;
+      --bundle) bundle_path="${2:-}"; tools_mode="${tools_mode:-core}"; shift 2 ;;
       *) workdir="$1"; shift ;;
     esac
   done
-  [[ -n "$tools_mode" ]] && install_tools "$tools_mode"
+  [[ -n "$tools_mode" ]] && install_tools "$tools_mode" "$bundle_path"
   rm -rf "$workdir"
   mkdir -p "$workdir"
   extract_zip "$zip_path" "$workdir"
