@@ -17,6 +17,7 @@ DRIVE_API_PATH = ROOT / "scripts" / "drive_api.py"
 INSTALLER_PATH = ROOT / "scripts" / "install_to_repo.py"
 LOCAL_PATCH_SCRIPT = ROOT / "scripts" / "apply_local_patch.py"
 ONBOARD_SCRIPT = ROOT / "scripts" / "onboard_repo.py"
+DOCTOR_SCRIPT = ROOT / "scripts" / "doctor.py"
 
 
 def _load_module(name: str, path: Path):
@@ -91,6 +92,17 @@ class DriveApiTests(unittest.TestCase):
             ) as m:
                 self.mod.move_file("tok", "fid1", "failed")
                 self.assertIn("addParents=failed", m.call_args_list[1][0][0].full_url)
+
+    def test_req_retries_transient_http_429(self) -> None:
+        import urllib.error
+        from email.message import Message
+
+        hdrs = Message()
+        hdrs["Retry-After"] = "0"
+        err = urllib.error.HTTPError("https://example.com", 429, "Too Many Requests", hdrs, None)
+        with mock.patch("urllib.request.urlopen", side_effect=[err, _FakeResponse(b"ok")]) as m, mock.patch("time.sleep"):
+            self.assertEqual(self.mod._req("https://example.com"), b"ok")
+            self.assertEqual(m.call_count, 2)
 
 
 class InstallerAndLocalPatchTests(unittest.TestCase):
@@ -181,6 +193,26 @@ class OnboardRepoTests(unittest.TestCase):
         with mock.patch.object(self.mod, "_run_cmd", side_effect=side_effects):
             ids = self.mod.ensure_repo_folders("root1", "AppA")
         self.assertEqual(ids, {"repo": "repo123", "snapshot": "snap1", "outbox": "out1", "processed": "proc1", "failed": "fail1"})
+
+
+class DoctorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.mod = _load_module("doctor", DOCTOR_SCRIPT)
+
+    def test_check_github_secrets_detects_missing(self) -> None:
+        fake = subprocess.CompletedProcess([], 0, stdout='[{"name":"GDRIVE_CLIENT_ID"}]', stderr="")
+        with mock.patch.object(self.mod, "_run", return_value=fake):
+            _, ok, detail = self.mod.check_github_secrets("u/repo")
+        self.assertFalse(ok)
+        self.assertIn("GDRIVE_REFRESH_TOKEN", detail)
+
+    def test_check_github_secrets_all_present(self) -> None:
+        payload = "[" + ",".join(f'{{"name":"{s}"}}' for s in self.mod.REQUIRED_SECRETS) + "]"
+        fake = subprocess.CompletedProcess([], 0, stdout=payload, stderr="")
+        with mock.patch.object(self.mod, "_run", return_value=fake):
+            _, ok, detail = self.mod.check_github_secrets("u/repo")
+        self.assertTrue(ok)
+        self.assertIn("all 5", detail)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ DevBridge/
 │   ├── drive_api.py              # 標準ライブラリのみの Google Drive API v3 ヘルパー
 │   ├── install_to_repo.py        # 任意のリポジトリへ導入/差分確認/アンインストール
 │   ├── onboard_repo.py           # Drive フォルダ自動作成 & REPO_MAP_JSON 生成支援
+│   ├── doctor.py                 # 導入状態・CLI・Secrets・ワークフロー健全性チェック
 │   └── apply_local_patch.py      # コンフリクト時のローカル適用フォールバック
 ├── gas/
 │   └── Code.gs                   # 複数リポジトリ対応 GAS ポーラー（5分おき監視）
@@ -36,6 +37,10 @@ DevBridge/
    python scripts/onboard_repo.py --repo owner/your-repo --root-folder-id <DEVBRIDGE_ROOT_ID> --apply-snapshot-secret
    ```
    Drive フォルダ（`snapshot`/`outbox`/`processed`/`failed`）を自動作成し、GAS 用の `REPO_MAP_JSON` を出力します。
+4. **ヘルスチェック**:
+   ```bash
+   python scripts/doctor.py --repo owner/your-repo
+   ```
 
 ## テスト実行
 

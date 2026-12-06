@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEVBRIDGE_VERSION = "0.2.0"
+DEVBRIDGE_VERSION = "0.3.0"
 DEVBRIDGE_ROOT = Path(__file__).resolve().parent.parent
 META_REL_PATH = Path("tools/drive-bridge/devbridge.json")
 

@@ -8,6 +8,7 @@ import json
 import mimetypes
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,16 +17,38 @@ from pathlib import Path
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 DRIVE_API = "https://www.googleapis.com/drive/v3/files"
 DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
+RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+MAX_RETRIES = 3
+
+
+def _retry_delay(attempt: int, retry_after: str | None = None) -> float:
+    if retry_after:
+        try:
+            return max(0.0, min(float(retry_after), 30.0))
+        except ValueError:
+            pass
+    return float(min(2**attempt, 16))
 
 
 def _req(url: str, *, method: str = "GET", headers: dict[str, str] | None = None, data: bytes | None = None) -> bytes:
-    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            return resp.read()
-    except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {exc.code} {method} {url}: {body[:500]}") from exc
+    for attempt in range(MAX_RETRIES + 1):
+        req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            if exc.code in RETRYABLE_STATUS and attempt < MAX_RETRIES:
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                time.sleep(_retry_delay(attempt, retry_after))
+                continue
+            raise RuntimeError(f"HTTP {exc.code} {method} {url}: {body[:500]}") from exc
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if attempt < MAX_RETRIES:
+                time.sleep(_retry_delay(attempt))
+                continue
+            raise RuntimeError(f"Network error {method} {url}: {exc}") from exc
+    raise RuntimeError(f"Unreachable retry exhaustion for {method} {url}")
 
 
 def get_access_token() -> str:

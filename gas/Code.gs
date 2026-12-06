@@ -40,19 +40,23 @@ function pollOutboxesLocked_() {
   const rootFolder = DriveApp.getFolderById(rootId);
 
   Object.keys(repoMap).forEach(function (repoFolderName) {
-    const githubRepo = repoMap[repoFolderName];
-    const repoFolder = getOrCreateSubfolder_(rootFolder, repoFolderName);
-    const outbox = getOrCreateSubfolder_(repoFolder, 'outbox');
-    const processed = getOrCreateSubfolder_(repoFolder, 'processed');
-    const failed = getOrCreateSubfolder_(repoFolder, 'failed');
+    try {
+      const githubRepo = repoMap[repoFolderName];
+      const repoFolder = getOrCreateSubfolder_(rootFolder, repoFolderName);
+      const outbox = getOrCreateSubfolder_(repoFolder, 'outbox');
+      const processed = getOrCreateSubfolder_(repoFolder, 'processed');
+      const failed = getOrCreateSubfolder_(repoFolder, 'failed');
 
-    const files = outbox.getFiles();
-    while (files.hasNext()) {
-      const file = files.next();
-      if (!file.getName().toLowerCase().endsWith('.patch')) {
-        continue;
+      const files = outbox.getFiles();
+      while (files.hasNext()) {
+        const file = files.next();
+        if (!file.getName().toLowerCase().endsWith('.patch')) {
+          continue;
+        }
+        processPatchFile_(file, githubRepo, pat, processed, failed, maxBytes);
       }
-      processPatchFile_(file, githubRepo, pat, processed, failed, maxBytes);
+    } catch (err) {
+      Logger.log('Error polling %s: %s', repoFolderName, err && err.stack ? err.stack : err);
     }
   });
 }
@@ -99,6 +103,8 @@ function processPatchFile_(file, githubRepo, pat, processedFolder, failedFolder,
   if (code === 204) {
     file.moveTo(processedFolder);
     Logger.log('Dispatched %s (%s) -> %s', name, file.getId(), githubRepo);
+  } else if (code === 429 || code >= 500) {
+    Logger.log('Transient HTTP %s for %s -> %s; leaving in outbox for next poll.', code, name, githubRepo);
   } else {
     const reason = 'GitHub repository_dispatch failed (HTTP ' + code + '):\n' + resp.getContentText();
     moveToFailed_(file, failedFolder, reason);
