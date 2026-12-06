@@ -54,31 +54,24 @@ def _extract_first_docline(path: Path) -> str:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[:15]
     except OSError:
         return ""
-    for line in lines:
-        s = line.strip()
+    for s in (ln.strip() for ln in lines):
         if not s or s.startswith(("#!", "from __future__")):
             continue
-        if s.startswith(('"""', "'''")):
-            cleaned = s.strip("\"' ")
-            if cleaned:
-                return cleaned
-        if s.startswith("#") and not s.startswith("#!"):
-            cleaned = s.lstrip("# ").strip()
-            if cleaned and not cleaned.lower().startswith(("coding:", "type:")):
-                return cleaned
+        if s.startswith(('"""', "'''")) and (cleaned := s.strip("\"' ")):
+            return cleaned
+        if s.startswith("#") and (cleaned := s.lstrip("# ").strip()) and not cleaned.lower().startswith(("coding:", "type:")):
+            return cleaned
     return ""
 
 
 def scan_local_bin(local_bin: Path) -> tuple[list[tuple[str, str]], list[str]]:
     if not local_bin.is_dir():
         return [], []
-    helpers: list[tuple[str, str]] = []
-    binaries: list[str] = []
+    helpers, binaries = [], []
     for item in sorted(local_bin.iterdir(), key=lambda p: p.name.lower()):
         if not item.is_file():
             continue
-        suf = item.suffix.lower()
-        if suf in (".py", ".ps1"):
+        if (suf := item.suffix.lower()) in (".py", ".ps1"):
             helpers.append((item.stem, _extract_first_docline(item)))
         elif suf == ".exe":
             binaries.append(item.stem)
@@ -189,47 +182,57 @@ def find_gdrive_env_dir(folder_name: str = "_env") -> Path | None:
     return None
 
 
+def _git(repo: Path, *args: str) -> str:
+    r = subprocess.run(["git", "-C", str(repo), *args], check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def build_workspace_index(projects_dir: Path, home_dir: Path | None = None) -> str:
+    if not projects_dir.is_dir():
+        return ""
+    rows: list[str] = []
+    for d in sorted(projects_dir.iterdir(), key=lambda p: p.name.lower()):
+        if not (d.is_dir() and (d / ".git").exists()):
+            continue
+        branch = _git(d, "rev-parse", "--abbrev-ref", "HEAD") or "?"
+        last = _git(d, "log", "-1", "--format=%h (%cs) %s") or "(no commits)"
+        dirty = " *" if _git(d, "status", "--porcelain") else ""
+        rows.append(f"- **{d.name}** (`{branch}`{dirty}): {sanitize_text(last, home_dir)}")
+    return "# Workspace Index (`~/Projects`)\n\n" + "\n".join(rows) + "\n" if rows else ""
+
+
 def write_env_pack(
     out_dir: Path,
     core_md: str,
     skills_md: str,
     manifest: dict[str, object],
     *,
-    mirror_files: dict[str, str] | None = None,
+    workspace_md: str = "",
 ) -> tuple[list[Path], int]:
     out_dir.mkdir(parents=True, exist_ok=True)
-    written = [
-        out_dir / "antigravity-env-core.md",
-        out_dir / "antigravity-env-skills.md",
-        out_dir / "env-manifest.json",
+    targets = [
+        (out_dir / "antigravity-env-core.md", core_md),
+        (out_dir / "antigravity-env-skills.md", skills_md),
     ]
-    changed = 0
-    if _write_if_changed(written[0], core_md):
+    if workspace_md:
+        targets.append((out_dir / "workspace-index.md", workspace_md))
+    changed = sum(1 for p, txt in targets if _write_if_changed(p, txt))
+    manifest_path = out_dir / "env-manifest.json"
+    if changed > 0 or not manifest_path.is_file():
+        manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
         changed += 1
-    if _write_if_changed(written[1], skills_md):
-        changed += 1
-    if mirror_files:
-        for rel_path, content in mirror_files.items():
-            if _write_if_changed(out_dir / "md" / rel_path, content):
-                changed += 1
-    if changed > 0 or not written[2].is_file():
-        written[2].write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-        changed += 1
-    return written, changed
+    return [p for p, _ in targets] + [manifest_path], changed
 
 
 def upload_via_gdrive(files: list[Path], root_folder_id: str, folder_name: str = "_env") -> str:
     from onboard_repo import _ensure_folder, _run_cmd, parse_folders_from_ls
 
     gdrive_bin = shutil.which("gdrive") or "gdrive"
-    root_existing = parse_folders_from_ls(_run_cmd(["gdrive", "readonly", "ls", root_folder_id]))
-    env_folder_id = _ensure_folder(root_folder_id, folder_name, root_existing)
-    existing_files = parse_folders_from_ls(_run_cmd(["gdrive", "readonly", "ls", env_folder_id]))
+    env_folder_id = _ensure_folder(root_folder_id, folder_name, parse_folders_from_ls(_run_cmd(["gdrive", "readonly", "ls", root_folder_id])))
+    existing = parse_folders_from_ls(_run_cmd(["gdrive", "readonly", "ls", env_folder_id]))
     for path in files:
-        if path.name in existing_files:
-            subprocess.run([gdrive_bin, "mutate", "update", existing_files[path.name], str(path)], check=True)
-        else:
-            subprocess.run([gdrive_bin, "mutate", "upload", "--parent", env_folder_id, str(path)], check=True)
+        args = ["update", existing[path.name], str(path)] if path.name in existing else ["upload", "--parent", env_folder_id, str(path)]
+        subprocess.run([gdrive_bin, "mutate", *args], check=True)
     return env_folder_id
 
 
@@ -242,9 +245,10 @@ def main() -> int:
 
     out_dir = args.output_dir or find_gdrive_env_dir(args.folder_name) or Path(".devbridge-env")
     core_md, skills_md, manifest = build_env_pack()
-    written, changed = write_env_pack(out_dir, core_md, skills_md, manifest)
+    workspace_md = build_workspace_index(Path.home() / "Projects")
+    written, changed = write_env_pack(out_dir, core_md, skills_md, manifest, workspace_md=workspace_md)
     status = f"updated {changed} file(s)" if changed else "up-to-date (no changes)"
-    print(f"{status} in {out_dir} (core={manifest['core_bytes']}B, skills={manifest['skills_bytes']}B)")
+    print(f"{status} in {out_dir} (core={manifest['core_bytes']}B, skills={manifest['skills_bytes']}B, ws={len(workspace_md.encode('utf-8'))}B)")
 
     if args.upload_root_id:
         try:

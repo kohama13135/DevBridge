@@ -301,6 +301,21 @@ class EnvPackTests(unittest.TestCase):
             _, changed2 = self.mod.write_env_pack(out_dir, core, skills, manifest)
             self.assertEqual(changed2, 0)
 
+    def test_build_workspace_index(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "DemoRepo"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "T"], check=True)
+            (repo / "a.txt").write_text("hi\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+            idx = self.mod.build_workspace_index(root)
+            self.assertIn("**DemoRepo** (`main`)", idx)
+            self.assertIn("init", idx)
+
 
 if __name__ == "__main__":
     unittest.main()
