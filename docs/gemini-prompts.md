@@ -2,24 +2,32 @@
 
 Copy-paste into Gemini App Task, Google AI Studio, or Antigravity Cloud Linux sessions.
 
-## 1. Quick Start (Read + Write + PR)
+## 1. Quick Start (Account-Wide Access + Clone DevBridge Only)
 
 ```bash
 export DEVBRIDGE_API_URL="https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec"
 export DEVBRIDGE_API_TOKEN="<YOUR_API_TOKEN>"
 curl -fsSL https://raw.githubusercontent.com/kohama13135/DevBridge/main/scripts/cloud-bootstrap.sh -o /tmp/cb.sh
 
-# Issue 1h token (in-memory only) + parallel tools install + shallow clone + branch
-eval "$(bash /tmp/cb.sh gh-token <PROJECT>)"
-bash /tmp/cb.sh gh-start <PROJECT> /tmp/work --branch feat/cloud-task --digest
+# 1) Issue 1h token for all installed repos (in-memory only) + install tools + clone DevBridge only
+eval "$(bash /tmp/cb.sh gh-token)"
+bash /tmp/cb.sh tools core &
+bash /tmp/cb.sh gh-clone DevBridge /tmp/DevBridge --digest
+wait
 ```
 
-When done editing in `/tmp/work`:
+Clone any other repository on-demand when needed:
 
 ```bash
-cd /tmp/work
+bash /tmp/cb.sh gh-clone <REPO_NAME> /tmp/<REPO_NAME> --branch feat/cloud-task --digest
+```
+
+When done editing:
+
+```bash
+cd /tmp/<REPO_NAME>
 git add -A && git commit -m "feat: <summary>"
-bash /tmp/cb.sh gh-pr /tmp/work --title "feat: <summary>"
+bash /tmp/cb.sh gh-pr /tmp/<REPO_NAME> --title "feat: <summary>"
 ```
 
 ## 2. Read-Only Survey (Least Privilege)

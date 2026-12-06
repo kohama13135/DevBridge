@@ -3,7 +3,8 @@
 # Fast, secure GitHub App 1h-token workflow + antigravity-cloud-tools.
 #
 # Usage:
-#   eval "$(bash cloud-bootstrap.sh gh-token <project> [--read|--write])"
+#   eval "$(bash cloud-bootstrap.sh gh-token [project] [--read|--write])"
+#   bash cloud-bootstrap.sh gh-clone <repo|owner/repo[@branch]> [workdir] [--branch <name>] [--digest]
 #   bash cloud-bootstrap.sh gh-start <project> [workdir] [--read|--write] [--branch <name>] [--tools slim|core] [--digest]
 #   bash cloud-bootstrap.sh gh-pr [workdir] [--title "..."] [--body "..."] [--base main]
 #   bash cloud-bootstrap.sh gh-repos
@@ -211,14 +212,13 @@ for k, v in sorted(d.get("repos", {}).items()):
 }
 
 cmd_gh_token() {
-  local project="${1:-}" scope="write"
-  [[ -n "$project" ]] || die "Usage: eval \"\$(bash cloud-bootstrap.sh gh-token <project> [--read|--write])\""
-  shift
+  local project="" scope="write"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --read) scope="read"; shift ;;
       --write) scope="write"; shift ;;
-      *) die "unknown option: $1" ;;
+      -*) die "unknown option: $1" ;;
+      *) project="$1"; shift ;;
     esac
   done
 
@@ -230,15 +230,43 @@ if not d.get("ok"): sys.exit("error: " + str(d.get("error", "unknown")))
 tok = shlex.quote(d["token"])
 repo = shlex.quote(d["repo"])
 proj = shlex.quote(d["project"])
+owner = shlex.quote(d.get("owner", ""))
 print(f"export GH_TOKEN={tok}")
 print(f"export GITHUB_TOKEN={tok}")
 print(f"export DEVBRIDGE_REPO={repo}")
 print(f"export DEVBRIDGE_PROJECT={proj}")
+if d.get("owner"): print(f"export DEVBRIDGE_OWNER={owner}")
 print("git config --global credential.https://github.com.helper '\''!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'\''")
 print("git config --global user.name >/dev/null 2>&1 || git config --global user.name \"${DEVBRIDGE_GIT_NAME:-DevBridge Cloud}\"")
 print("git config --global user.email >/dev/null 2>&1 || git config --global user.email \"${DEVBRIDGE_GIT_EMAIL:-devbridge-cloud@users.noreply.github.com}\"")
 print(f"# issued 1h {d.get(\"scope\", \"write\")} token for {d[\"repo\"]} (expires {d[\"expires_at\"]})", file=sys.stderr)
 '
+}
+
+cmd_gh_clone() {
+  local spec="${1:-}"
+  [[ -n "$spec" ]] || die "Usage: bash cloud-bootstrap.sh gh-clone <repo|owner/repo[@branch]> [workdir] [--branch <name>] [--digest]"
+  shift
+  local workdir="" branch="" run_digest=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --branch) branch="${2:-}"; shift 2 ;;
+      --digest) run_digest=1; shift ;;
+      *) workdir="$1"; shift ;;
+    esac
+  done
+  if [[ "$spec" != */* && "$spec" != https://* ]]; then
+    local owner="${DEVBRIDGE_OWNER:-kohama13135}"
+    spec="${owner}/${spec}"
+  fi
+  local repo_base="${spec##*/}"
+  repo_base="${repo_base%%@*}"
+  repo_base="${repo_base%.git}"
+  [[ -n "$workdir" ]] || workdir="/tmp/${repo_base}"
+  clone_github_repo "$spec" "$workdir"
+  [[ -n "$branch" ]] && git -C "$workdir" checkout -B "$branch" -q
+  echo "cloned: $workdir ($spec${branch:+, branch=$branch})"
+  (( run_digest == 1 )) && cmd_digest "$workdir"
 }
 
 cmd_gh_start() {
@@ -384,6 +412,7 @@ cmd_status() {
 
 case "${1:-}" in
   gh-token) shift; cmd_gh_token "$@" ;;
+  gh-clone) shift; cmd_gh_clone "$@" ;;
   gh-start) shift; cmd_gh_start "$@" ;;
   gh-pr) shift; cmd_gh_pr "$@" ;;
   gh-repos) shift; cmd_gh_repos "$@" ;;
@@ -400,7 +429,7 @@ case "${1:-}" in
     ;;
   status) shift; cmd_status "$@" ;;
   *)
-    echo "Usage: bash cloud-bootstrap.sh <gh-token|gh-start|gh-pr|gh-repos|init|ready|digest|tools|status> [args...]" >&2
+    echo "Usage: bash cloud-bootstrap.sh <gh-token|gh-clone|gh-start|gh-pr|gh-repos|init|ready|digest|tools|status> [args...]" >&2
     exit 1
     ;;
 esac

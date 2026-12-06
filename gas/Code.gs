@@ -72,6 +72,16 @@ function loadRepoMap_() {
   return JSON.parse(raw);
 }
 
+function inferDefaultOwner_(repoMap) {
+  const keys = Object.keys(repoMap || {});
+  for (let i = 0; i < keys.length; i++) {
+    const val = String(repoMap[keys[i]] || '');
+    const idx = val.indexOf('/');
+    if (idx > 0) return val.slice(0, idx);
+  }
+  return '';
+}
+
 function issueGitHubToken_(project, scope) {
   const props = PropertiesService.getScriptProperties();
   const appId = props.getProperty('GH_APP_ID');
@@ -82,41 +92,54 @@ function issueGitHubToken_(project, scope) {
   }
 
   const repoMap = loadRepoMap_();
-  if (!Object.prototype.hasOwnProperty.call(repoMap, project)) {
-    Logger.log('DENY unknown project=%s', project);
-    return { ok: false, error: 'Unknown project: ' + project };
-  }
-
-  const fullRepo = String(repoMap[project] || '');
-  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(fullRepo)) {
-    return { ok: false, error: 'Invalid repo mapping for project: ' + project };
-  }
-  const repoName = fullRepo.split('/')[1];
+  const defaultOwner = props.getProperty('DEFAULT_GH_OWNER') || inferDefaultOwner_(repoMap);
   const normScope = scope === 'read' ? 'read' : 'write';
   const permissions = normScope === 'read'
     ? { contents: 'read' }
     : { contents: 'write', pull_requests: 'write' };
+
+  const payloadObj = { permissions: permissions };
+  let fullRepo = '*';
+  const rawProject = String(project || '').trim();
+
+  if (rawProject && rawProject !== '*') {
+    if (Object.prototype.hasOwnProperty.call(repoMap, rawProject)) {
+      fullRepo = String(repoMap[rawProject] || '');
+    } else if (/^[A-Za-z0-9._-]+$/.test(rawProject) && defaultOwner) {
+      fullRepo = defaultOwner + '/' + rawProject;
+    } else if (/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(rawProject) && (!defaultOwner || rawProject.split('/')[0] === defaultOwner)) {
+      fullRepo = rawProject;
+    } else {
+      Logger.log('DENY unknown project=%s', rawProject);
+      return { ok: false, error: 'Unknown or disallowed project: ' + rawProject };
+    }
+    if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(fullRepo)) {
+      return { ok: false, error: 'Invalid repo mapping for project: ' + rawProject };
+    }
+    payloadObj.repositories = [fullRepo.split('/')[1]];
+  }
 
   const jwt = createGitHubAppJwt_(appId, privateKey);
   const resp = UrlFetchApp.fetch('https://api.github.com/app/installations/' + installId + '/access_tokens', {
     method: 'post',
     contentType: 'application/json',
     headers: ghHeaders_(jwt),
-    payload: JSON.stringify({ repositories: [repoName], permissions: permissions }),
+    payload: JSON.stringify(payloadObj),
     muteHttpExceptions: true,
   });
 
   const code = resp.getResponseCode();
   if (code !== 201) {
-    Logger.log('FAIL project=%s scope=%s http=%s', project, normScope, code);
+    Logger.log('FAIL project=%s scope=%s http=%s', rawProject || '*', normScope, code);
     return { ok: false, error: 'GitHub token exchange failed (HTTP ' + code + ').' };
   }
 
   const data = JSON.parse(resp.getContentText());
-  Logger.log('ISSUE project=%s repo=%s scope=%s expires=%s', project, fullRepo, normScope, data.expires_at);
+  Logger.log('ISSUE project=%s repo=%s scope=%s expires=%s', rawProject || '*', fullRepo, normScope, data.expires_at);
   return {
     ok: true,
-    project: project,
+    project: rawProject || '*',
+    owner: defaultOwner,
     repo: fullRepo,
     scope: normScope,
     token: data.token,
