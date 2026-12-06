@@ -1,17 +1,25 @@
 # Gemini タスク / Google AI Studio 運用プロンプト集
 
-## 0. Linux サンドボックス（Gemini タスク機能 / AI Studio / Antigravity Cloud）向け：ZIP 添付不要・1 行起動
+## 0. Linux サンドボックス（Gemini タスク機能 / AI Studio / Antigravity Cloud）向け：ZIP 添付不要・最短起動
 
-Linux サンドボックスが使える環境では、`latest-main.zip` を手動添付する必要はありません。以下の 1 行で **GitHub から直接取得 ＋ 効率化ツール導入 ＋ 主要 `.md` 要約** を完了できます。
+Linux サンドボックスが使える環境では、`latest-main.zip` を手動添付する必要はありません。`curl | bash` はサンドボックスのポリシーで制限される場合があるため、**`git clone` ＋同梱スクリプト実行**が最もスムーズです。
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/kohama13135/DevBridge/main/scripts/cloud-bootstrap.sh \
-  | bash -s -- init kohama13135/DevBridge --tools core --digest
+**Gemini タスクへの指示テンプレート:**
+```text
+https://github.com/kohama13135/DevBridge を /tmp/devbridge-work に浅く git clone して、
+中の scripts/cloud-bootstrap.sh で core ツール導入と digest 出力をしてから作業を始めて。
 ```
 
-- 他リポジトリ例: `init kohama13135/Android-agy --tools core --digest` / `init kohama13135/DevBridge@main`
+**コマンド直接実行（同等）:**
+```bash
+git clone --depth 1 https://github.com/kohama13135/DevBridge.git /tmp/devbridge-work \
+  && bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh tools core \
+  && bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh digest /tmp/devbridge-work
+```
+
+- 他リポジトリ例: `https://github.com/kohama13135/Android-agy`
 - プライベートリポジトリ: `GITHUB_TOKEN=<PAT>` を付けて実行、または `latest-main.zip` を指定
-- 編集後のパッチ出力: `bash cloud-bootstrap.sh pack /tmp/devbridge-work out.patch`
+- 編集後のパッチ出力: `bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh pack /tmp/devbridge-work out.patch`
 
 ---
 
