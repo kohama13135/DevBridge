@@ -8,7 +8,7 @@ import hashlib
 import json
 import shutil
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 DEVBRIDGE_VERSION = "0.3.0"
@@ -51,7 +51,7 @@ def install_to_repo(target_repo: Path, *, dry_run: bool = False) -> list[Path]:
     if not dry_run:
         meta = {
             "version": DEVBRIDGE_VERSION,
-            "installed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "files": hashes,
         }
         meta_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -71,7 +71,7 @@ def check_repo(target_repo: Path) -> tuple[bool, dict[str, str]]:
     if meta_path.is_file():
         try:
             installed_ver = json.loads(meta_path.read_text(encoding="utf-8")).get("version")
-        except Exception:
+        except (OSError, ValueError):
             installed_ver = "invalid"
 
     for src, rel_dst in FILES_TO_INSTALL:
@@ -130,7 +130,7 @@ def main() -> int:
             uninstall_from_repo(args.target_repo, dry_run=args.dry_run)
             return 0
         install_to_repo(args.target_repo, dry_run=args.dry_run)
-    except Exception as exc:
+    except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0

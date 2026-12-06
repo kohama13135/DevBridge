@@ -28,7 +28,7 @@ def main() -> int:
         print(f"error: patch not found: {patch}", file=sys.stderr)
         return 1
 
-    ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    ts = datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S")
     slug = re.sub(r"[^a-z0-9]+", "-", patch.stem.lower()).strip("-")[:40] or "patch"
     branch = f"drive-patch/{ts}-{slug}"
 

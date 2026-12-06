@@ -56,7 +56,7 @@ def capture_auth_code(port: int) -> str:
     captured: dict[str, str] = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if "code" in qs:
                 captured["code"] = qs["code"][0]
@@ -70,7 +70,7 @@ def capture_auth_code(port: int) -> str:
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        def log_message(self, format: str, *args: object) -> None:
             return
 
     server = http.server.HTTPServer(("127.0.0.1", port), Handler)
@@ -114,7 +114,7 @@ def main() -> int:
             sync_github_secret(repos, refresh_token)
         else:
             print(f"GDRIVE_REFRESH_TOKEN={refresh_token}")
-    except Exception as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0

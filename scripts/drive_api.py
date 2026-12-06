@@ -38,11 +38,13 @@ def _req(url: str, *, method: str = "GET", headers: dict[str, str] | None = None
                 return resp.read()
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
-            if exc.code in RETRYABLE_STATUS and attempt < MAX_RETRIES:
-                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            code = exc.code
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            exc.close()
+            if code in RETRYABLE_STATUS and attempt < MAX_RETRIES:
                 time.sleep(_retry_delay(attempt, retry_after))
                 continue
-            raise RuntimeError(f"HTTP {exc.code} {method} {url}: {body[:500]}") from exc
+            raise RuntimeError(f"HTTP {code} {method} {url}: {body[:500]}") from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             if attempt < MAX_RETRIES:
                 time.sleep(_retry_delay(attempt))
@@ -87,11 +89,11 @@ def upsert_file(token: str, folder_id: str, local_path: Path, remote_name: str |
     boundary = "devbridge_multipart_boundary_7f9a2b"
     meta = json.dumps({"name": name, "parents": [folder_id]}).encode("utf-8")
     body = (
-        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode("utf-8")
+        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode()
         + meta
-        + f"\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n".encode("utf-8")
+        + f"\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n".encode()
         + content
-        + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        + f"\r\n--{boundary}--\r\n".encode()
     )
     url = f"{DRIVE_UPLOAD}?uploadType=multipart&fields=id,name"
     raw = _req(
@@ -162,6 +164,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except Exception as exc:
+    except (OSError, KeyError, ValueError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         raise SystemExit(1)

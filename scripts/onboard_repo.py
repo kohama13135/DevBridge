@@ -54,7 +54,7 @@ def ensure_repo_folders(root_folder_id: str, drive_name: str, *, dry_run: bool =
 def build_repo_map(existing_json: str | None, drive_name: str, github_repo: str) -> dict[str, str]:
     data = json.loads(existing_json) if existing_json else {}
     if not isinstance(data, dict):
-        raise ValueError("REPO_MAP_JSON must be a JSON object")
+        raise TypeError("REPO_MAP_JSON must be a JSON object")
     data[drive_name] = github_repo
     return data
 
@@ -82,7 +82,7 @@ def main() -> int:
                 ["gh", "secret", "set", "GDRIVE_SNAPSHOT_FOLDER_ID", "--repo", args.repo, "--body", folder_ids["snapshot"]],
                 check=True,
             )
-    except Exception as exc:
+    except (OSError, ValueError, TypeError, subprocess.CalledProcessError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

@@ -22,7 +22,7 @@ INSTALLER_PATH = Path(__file__).resolve().parent / "install_to_repo.py"
 
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, text=True, capture_output=True)
+    return subprocess.run(cmd, text=True, capture_output=True, check=False)
 
 
 def check_clis() -> list[tuple[str, bool, str]]:

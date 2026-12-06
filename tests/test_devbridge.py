@@ -50,9 +50,11 @@ class DriveApiTests(unittest.TestCase):
 
     def test_get_access_token(self) -> None:
         env = {"GDRIVE_CLIENT_ID": "cid", "GDRIVE_CLIENT_SECRET": "csec", "GDRIVE_REFRESH_TOKEN": "rtok"}
-        with mock.patch.dict(os.environ, env, clear=False):
-            with mock.patch("urllib.request.urlopen", return_value=_FakeResponse(b'{"access_token":"tok123"}')):
-                self.assertEqual(self.mod.get_access_token(), "tok123")
+        with (
+            mock.patch.dict(os.environ, env, clear=False),
+            mock.patch("urllib.request.urlopen", return_value=_FakeResponse(b'{"access_token":"tok123"}')),
+        ):
+            self.assertEqual(self.mod.get_access_token(), "tok123")
 
     def test_upsert_preserves_existing_id_and_creates_new(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -130,11 +132,11 @@ class InstallerAndLocalPatchTests(unittest.TestCase):
             self.assertTrue((repo / "tools/drive-bridge/drive_api.py").is_file())
             self.assertTrue((repo / "tools/drive-bridge/devbridge.json").is_file())
 
-            chk_ok = subprocess.run([sys.executable, str(INSTALLER_PATH), str(repo), "--check"], capture_output=True, text=True)
+            chk_ok = subprocess.run([sys.executable, str(INSTALLER_PATH), str(repo), "--check"], capture_output=True, text=True, check=False)
             self.assertEqual(chk_ok.returncode, 0, chk_ok.stdout)
 
             (repo / "tools/drive-bridge/drive_api.py").write_text("# modified\n", encoding="utf-8")
-            chk_drift = subprocess.run([sys.executable, str(INSTALLER_PATH), str(repo), "--check"], capture_output=True, text=True)
+            chk_drift = subprocess.run([sys.executable, str(INSTALLER_PATH), str(repo), "--check"], capture_output=True, text=True, check=False)
             self.assertEqual(chk_drift.returncode, 2)
             self.assertIn("outdated", chk_drift.stdout)
 
