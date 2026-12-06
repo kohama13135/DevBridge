@@ -17,12 +17,13 @@ def _run_cmd(cmd: list[str]) -> str:
     return proc.stdout
 
 
-def parse_folder_id_from_ls(output: str, name: str) -> str | None:
+def parse_folders_from_ls(output: str) -> dict[str, str]:
+    folders: dict[str, str] = {}
     for line in output.splitlines():
         parts = re.split(r"\s{2,}", line.strip())
-        if len(parts) >= 2 and parts[1] == name and parts[0] not in ("ID", "-" * len(parts[0])):
-            return parts[0]
-    return None
+        if len(parts) >= 2 and parts[0] not in ("ID", "-" * len(parts[0])):
+            folders[parts[1]] = parts[0]
+    return folders
 
 
 def parse_created_folder_id(output: str) -> str:
@@ -32,22 +33,23 @@ def parse_created_folder_id(output: str) -> str:
     return match.group(1)
 
 
-def ensure_drive_folder(parent_id: str, name: str, *, dry_run: bool = False) -> str:
+def _ensure_folder(parent_id: str, name: str, existing: dict[str, str], *, dry_run: bool = False) -> str:
     if dry_run:
         print(f"[dry-run] ensure Drive folder '{name}' under {parent_id}")
         return f"<folder-id:{name}>"
-    existing = parse_folder_id_from_ls(_run_cmd(["gdrive", "readonly", "ls", parent_id]), name)
-    if existing:
-        return existing
+    if name in existing:
+        return existing[name]
     out = _run_cmd(["gdrive", "mutate", "mkdir", "--parent", parent_id, name])
     return parse_created_folder_id(out)
 
 
 def ensure_repo_folders(root_folder_id: str, drive_name: str, *, dry_run: bool = False) -> dict[str, str]:
-    repo_folder_id = ensure_drive_folder(root_folder_id, drive_name, dry_run=dry_run)
+    root_existing = {} if dry_run else parse_folders_from_ls(_run_cmd(["gdrive", "readonly", "ls", root_folder_id]))
+    repo_folder_id = _ensure_folder(root_folder_id, drive_name, root_existing, dry_run=dry_run)
+    sub_existing = {} if dry_run else parse_folders_from_ls(_run_cmd(["gdrive", "readonly", "ls", repo_folder_id]))
     ids = {"repo": repo_folder_id}
     for sub in SUBFOLDERS:
-        ids[sub] = ensure_drive_folder(repo_folder_id, sub, dry_run=dry_run)
+        ids[sub] = _ensure_folder(repo_folder_id, sub, sub_existing, dry_run=dry_run)
     return ids
 
 
@@ -69,7 +71,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Preview actions without creating Drive folders or secrets")
     args = parser.parse_args()
 
-    if "/" not in args.repo:
+    if not re.fullmatch(r"[^/\s]+/[^/\s]+", args.repo):
         print("error: --repo must be in owner/name format", file=sys.stderr)
         return 1
 

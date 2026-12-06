@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,16 @@ INSTALLER_PATH = Path(__file__).resolve().parent / "install_to_repo.py"
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, text=True, capture_output=True, check=False)
+
+
+def parse_github_repo(remote_url: str) -> str | None:
+    match = re.search(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?$", remote_url.strip())
+    return match.group(1) if match else None
+
+
+def detect_github_repo(target_repo: Path) -> str | None:
+    proc = _run(["git", "-C", str(target_repo), "remote", "get-url", "origin"])
+    return parse_github_repo(proc.stdout) if proc.returncode == 0 else None
 
 
 def check_clis() -> list[tuple[str, bool, str]]:
@@ -77,12 +88,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run DevBridge health checks.")
     parser.add_argument("--path", type=Path, default=Path("."), help="Local Git repo path to check install drift (default: .)")
     parser.add_argument("--no-local", action="store_true", help="Skip local install drift check")
-    parser.add_argument("--repo", help="GitHub repo (owner/name) to check secrets and recent workflow runs")
+    parser.add_argument("--repo", help="GitHub repo (owner/name); auto-detected from git origin if omitted")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit results as JSON")
     args = parser.parse_args()
 
-    all_ok, checks = run_doctor(None if args.no_local else args.path, args.repo)
-    for name, ok, detail in checks:
-        print(f"[{'OK' if ok else 'NG'}] {name:16s} {detail}")
+    target_repo = None if args.no_local else args.path
+    github_repo = args.repo or (detect_github_repo(args.path) if target_repo is not None else None)
+    all_ok, checks = run_doctor(target_repo, github_repo)
+    if args.as_json:
+        print(json.dumps({"ok": all_ok, "repo": github_repo, "checks": [{"name": n, "ok": ok, "detail": d} for n, ok, d in checks]}, indent=2))
+    else:
+        for name, ok, detail in checks:
+            print(f"[{'OK' if ok else 'NG'}] {name:16s} {detail}")
     return 0 if all_ok else 1
 
 

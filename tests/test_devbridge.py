@@ -186,16 +186,17 @@ class OnboardRepoTests(unittest.TestCase):
 
     def test_ensure_repo_folders_reuses_and_creates(self) -> None:
         ls_root = "ID  Name  Type  Size\n--  ----  ----  ----\nrepo123  AppA  folder  -\n"
-        ls_empty = "ID  Name  Type  Size\n--  ----  ----  ----\n"
+        ls_sub = "ID  Name  Type  Size\n--  ----  ----  ----\nsnap1  snapshot  folder  -\n"
         side_effects = [
             ls_root,
-            ls_empty, "Created folder: snapshot (ID: snap1)\n",
-            ls_empty, "Created folder: outbox (ID: out1)\n",
-            ls_empty, "Created folder: processed (ID: proc1)\n",
-            ls_empty, "Created folder: failed (ID: fail1)\n",
+            ls_sub,
+            "Created folder: outbox (ID: out1)\n",
+            "Created folder: processed (ID: proc1)\n",
+            "Created folder: failed (ID: fail1)\n",
         ]
-        with mock.patch.object(self.mod, "_run_cmd", side_effect=side_effects):
+        with mock.patch.object(self.mod, "_run_cmd", side_effect=side_effects) as m:
             ids = self.mod.ensure_repo_folders("root1", "AppA")
+        self.assertEqual(m.call_count, 5)
         self.assertEqual(ids, {"repo": "repo123", "snapshot": "snap1", "outbox": "out1", "processed": "proc1", "failed": "fail1"})
 
 
@@ -218,14 +219,20 @@ class DoctorTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("all 5", detail)
 
+    def test_parse_github_repo_urls(self) -> None:
+        self.assertEqual(self.mod.parse_github_repo("https://github.com/owner/repo.git"), "owner/repo")
+        self.assertEqual(self.mod.parse_github_repo("git@github.com:owner/repo.git"), "owner/repo")
+        self.assertIsNone(self.mod.parse_github_repo("https://gitlab.com/owner/repo.git"))
+
 
 class RefreshTokenTests(unittest.TestCase):
     def setUp(self) -> None:
         self.mod = _load_module("refresh_token", REFRESH_SCRIPT)
 
     def test_build_auth_url_and_exchange(self) -> None:
-        url = self.mod.build_auth_url("cid1", "http://127.0.0.1:8765/callback")
+        url = self.mod.build_auth_url("cid1", "http://127.0.0.1:8765/callback", state="st123")
         self.assertIn("client_id=cid1", url)
+        self.assertIn("state=st123", url)
         self.assertIn("access_type=offline", url)
         self.assertIn("prompt=consent", url)
 

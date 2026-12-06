@@ -7,6 +7,7 @@ import argparse
 import http.server
 import json
 import os
+import secrets
 import subprocess
 import sys
 import urllib.parse
@@ -18,16 +19,18 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 
 
-def build_auth_url(client_id: str, redirect_uri: str, scope: str = DRIVE_SCOPE) -> str:
-    params = urllib.parse.urlencode({
+def build_auth_url(client_id: str, redirect_uri: str, *, state: str = "", scope: str = DRIVE_SCOPE) -> str:
+    query = {
         "client_id": client_id,
         "redirect_uri": redirect_uri,
         "response_type": "code",
         "scope": scope,
         "access_type": "offline",
         "prompt": "consent",
-    })
-    return f"{AUTH_URL}?{params}"
+    }
+    if state:
+        query["state"] = state
+    return f"{AUTH_URL}?{urllib.parse.urlencode(query)}"
 
 
 def exchange_code(client_id: str, client_secret: str, code: str, redirect_uri: str) -> dict[str, object]:
@@ -52,35 +55,37 @@ def sync_github_secret(repos: list[str], refresh_token: str) -> None:
         print(f"updated GDRIVE_REFRESH_TOKEN on {repo}")
 
 
-def capture_auth_code(port: int) -> str:
+def capture_auth_code(port: int, *, expected_state: str = "", timeout_sec: float = 180.0) -> str:
     captured: dict[str, str] = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            if "code" in qs:
+            state_ok = not expected_state or qs.get("state", [""])[0] == expected_state
+            if "code" in qs and state_ok:
                 captured["code"] = qs["code"][0]
                 body = b"<h1>DevBridge OAuth complete</h1><p>You can close this tab.</p>"
                 self.send_response(200)
             else:
-                captured["error"] = qs.get("error", ["missing_code"])[0]
+                captured["error"] = "state_mismatch" if not state_ok else qs.get("error", ["missing_code"])[0]
                 body = b"<h1>DevBridge OAuth failed</h1>"
                 self.send_response(400)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, format: str, *args: object) -> None:
+        def log_message(self, _format: str, *_args: object) -> None:
             return
 
     server = http.server.HTTPServer(("127.0.0.1", port), Handler)
+    server.timeout = timeout_sec
     try:
         server.handle_request()
     finally:
         server.server_close()
 
     if "code" not in captured:
-        raise RuntimeError(f"OAuth callback error: {captured.get('error', 'unknown')}")
+        raise RuntimeError(f"OAuth callback error: {captured.get('error', 'timeout')}")
     return captured["code"]
 
 
@@ -98,13 +103,14 @@ def main() -> int:
         return 1
 
     redirect_uri = f"http://127.0.0.1:{args.port}/callback"
-    url = build_auth_url(args.client_id, redirect_uri)
+    state = secrets.token_urlsafe(16)
+    url = build_auth_url(args.client_id, redirect_uri, state=state)
     print(f"Open this URL to authorize:\n{url}\n")
     if not args.no_browser:
         webbrowser.open(url)
 
     try:
-        code = capture_auth_code(args.port)
+        code = capture_auth_code(args.port, expected_state=state)
         token_data = exchange_code(args.client_id, args.client_secret, code, redirect_uri)
         refresh_token = str(token_data.get("refresh_token") or "")
         if not refresh_token:
