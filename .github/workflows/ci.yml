@@ -19,3 +19,5 @@ jobs:
           python-version: "3.12"
       - name: Run unit & E2E tests
         run: python -B -m unittest discover -s tests -v
+      - name: Check self-install drift
+        run: python scripts/install_to_repo.py . --check

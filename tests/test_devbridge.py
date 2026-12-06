@@ -19,6 +19,7 @@ LOCAL_PATCH_SCRIPT = ROOT / "scripts" / "apply_local_patch.py"
 ONBOARD_SCRIPT = ROOT / "scripts" / "onboard_repo.py"
 DOCTOR_SCRIPT = ROOT / "scripts" / "doctor.py"
 REFRESH_SCRIPT = ROOT / "scripts" / "refresh_token.py"
+CLI_SCRIPT = ROOT / "scripts" / "devbridge.py"
 
 
 def _load_module(name: str, path: Path):
@@ -229,6 +230,18 @@ class RefreshTokenTests(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", return_value=_FakeResponse(b'{"refresh_token":"rt_new"}')):
             data = self.mod.exchange_code("cid1", "csec1", "code1", "http://127.0.0.1:8765/callback")
         self.assertEqual(data["refresh_token"], "rt_new")
+
+
+class UnifiedCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.mod = _load_module("devbridge", CLI_SCRIPT)
+
+    def test_build_command_routes_subcommands(self) -> None:
+        cmd = self.mod.build_command("check", ["."])
+        self.assertTrue(cmd[1].endswith("install_to_repo.py"))
+        self.assertEqual(cmd[2:], ["--check", "."])
+        with self.assertRaises(ValueError):
+            self.mod.build_command("unknown", [])
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ DevBridge/
 │   ├── sync-drive-snapshot.yml   # GitHub -> Drive 自動スナップショット同期
 │   └── apply-drive-patch.yml     # Drive .patch -> GitHub PR 自動作成
 ├── scripts/
+│   ├── devbridge.py              # 統合 CLI エントリポイント（各サブコマンドを統一実行）
 │   ├── drive_api.py              # 標準ライブラリのみの Google Drive API v3 ヘルパー
 │   ├── install_to_repo.py        # 任意のリポジトリへ導入/差分確認/アンインストール
 │   ├── onboard_repo.py           # Drive フォルダ自動作成 & REPO_MAP_JSON 生成支援
@@ -30,19 +31,19 @@ DevBridge/
 1. **初回セットアップ**: [docs/setup.md](docs/setup.md) に沿って Google Cloud OAuth Refresh Token・Drive フォルダ・GAS を設定します。
 2. **対象リポジトリへの導入・更新・確認（1 コマンド）**:
    ```bash
-   python scripts/install_to_repo.py C:\path\to\your-repo          # 導入/更新
-   python scripts/install_to_repo.py C:\path\to\your-repo --check  # 差分・バージョン確認
-   python scripts/install_to_repo.py C:\path\to\your-repo --uninstall
+   python scripts/devbridge.py install C:\path\to\your-repo          # 導入/更新
+   python scripts/devbridge.py check C:\path\to\your-repo            # 差分・バージョン確認
+   python scripts/devbridge.py uninstall C:\path\to\your-repo        # アンインストール
    ```
 3. **新規リポジトリのオンボーディング補助**:
    ```bash
-   python scripts/onboard_repo.py --repo owner/your-repo --root-folder-id <DEVBRIDGE_ROOT_ID> --apply-snapshot-secret
+   python scripts/devbridge.py onboard --repo owner/your-repo --root-folder-id <DEVBRIDGE_ROOT_ID> --apply-snapshot-secret
    ```
    Drive フォルダ（`snapshot`/`outbox`/`processed`/`failed`）を自動作成し、GAS 用の `REPO_MAP_JSON` を出力します。
 4. **ヘルスチェック & トークン更新**:
    ```bash
-   python scripts/doctor.py --repo owner/your-repo
-   python scripts/refresh_token.py --repos owner/your-repo
+   python scripts/devbridge.py doctor --repo owner/your-repo
+   python scripts/devbridge.py refresh-token --repos owner/your-repo
    ```
 5. **Gemini / AI Studio での運用**: [docs/gemini-prompts.md](docs/gemini-prompts.md) のプロンプトで `.patch` を生成し、`outbox/` へアップロードします。
 
