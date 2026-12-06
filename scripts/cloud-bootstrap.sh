@@ -239,7 +239,7 @@ if d.get("owner"): print(f"export DEVBRIDGE_OWNER={owner}")
 print("git config --global credential.https://github.com.helper '\''!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'\''")
 print("git config --global user.name >/dev/null 2>&1 || git config --global user.name \"${DEVBRIDGE_GIT_NAME:-DevBridge Cloud}\"")
 print("git config --global user.email >/dev/null 2>&1 || git config --global user.email \"${DEVBRIDGE_GIT_EMAIL:-devbridge-cloud@users.noreply.github.com}\"")
-print(f"# issued 1h {d.get(\"scope\", \"write\")} token for {d[\"repo\"]} (expires {d[\"expires_at\"]})", file=sys.stderr)
+print("# issued 1h %s token for %s (expires %s)" % (d.get("scope", "write"), d["repo"], d["expires_at"]), file=sys.stderr)
 '
 }
 
