@@ -20,6 +20,25 @@ if [ -d /tmp/devbridge-work/.git ]; then git -C /tmp/devbridge-work pull --ff-on
 - プライベートリポジトリ: `GITHUB_TOKEN=<PAT>` を付けて実行、または `latest-main.zip` を指定
 - 編集後のパッチ出力: `bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh pack /tmp/devbridge-work out.patch`
 
+### 0.5 GAS Web アプリ API 連携（OAuth 不要で Drive 読み書き & 1時間限定 GitHub アクセス）
+
+`DEVBRIDGE_API_URL` と `DEVBRIDGE_API_TOKEN` を環境変数にセットすると、Google ログインや GitHub PAT を持たないクラウド Linux からでも Drive 操作・一時 GitHub 認証ができます。
+
+```bash
+export DEVBRIDGE_API_URL="https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec"
+export DEVBRIDGE_API_TOKEN="<API_TOKEN>"
+
+# Drive の DevBridge/ 配下を一覧・取得
+bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh drive ls
+bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh drive get _env/workspace-index.md
+
+# パッチを outbox/ へ直接アップロード（--dispatch で即座に GitHub Actions 起動）
+bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh drive push DevBridge out.patch --dispatch
+
+# 1時間限定・対象リポ限定の GitHub App トークンをメモリ上にセット（git push / gh pr create 可）
+eval "$(bash /tmp/devbridge-work/scripts/cloud-bootstrap.sh gh-token DevBridge)"
+```
+
 ---
 
 `DevBridge/<repo>/snapshot/latest-main.zip`（および `manifest.json`）を添付して、`outbox/` へ投入できる `.patch` を生成させるための定番プロンプトです。
