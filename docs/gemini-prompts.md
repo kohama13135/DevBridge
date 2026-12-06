@@ -5,12 +5,12 @@
 Linux サンドボックスが使える環境では、`latest-main.zip` を手動添付する必要はありません。以下の 1 行で **GitHub から直接取得 ＋ 効率化ツール導入 ＋ 主要 `.md` 要約** を完了できます。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kohama13135/DevBridge/main/scripts/cloud-bootstrap.sh \
-  | bash -s -- init kohama13135/DevBridge --tools core --digest
+curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/cloud-bootstrap.sh \
+  | bash -s -- init kohama13135/Android-agy --tools core --digest
 ```
 
-- ブランチ指定: `kohama13135/DevBridge@main`
-- プライベートリポジトリ: `GITHUB_TOKEN=<PAT>` を環境変数に渡して実行
+- ブランチ指定: `kohama13135/Android-agy@main`
+- プライベートリポジトリ（`DevBridge` 等）: `GITHUB_TOKEN=<PAT>` を付けて `init kohama13135/DevBridge`、または `latest-main.zip` を指定
 - 編集後のパッチ出力: `bash cloud-bootstrap.sh pack /tmp/devbridge-work out.patch`
 
 ---
