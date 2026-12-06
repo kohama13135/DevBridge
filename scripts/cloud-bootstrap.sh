@@ -11,26 +11,14 @@ set -euo pipefail
 MAX_PATCH_BYTES="${DEVBRIDGE_MAX_PATCH_BYTES:-5242880}"
 TOOLS_REPO="https://github.com/kohama13135/antigravity-cloud-tools"
 TOOLS_RAW="https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh"
+TOOLS_BUNDLE_BASE="https://github.com/kohama13135/antigravity-cloud-tools/releases/download/bundles-latest"
 
 die() { echo "error: $*" >&2; exit 1; }
 
-install_bundle_tarball() {
-  local tarball="$1"
-  local bin_dir="${BIN_DIR:-$HOME/.local/bin}"
+finalize_bin_dir() {
+  local bin_dir="$1" mode="${2:-core}"
   local lib_dir="$HOME/.local/lib/ai-kit"
   local skill_dir="$HOME/.agents/skills/cloud-token-tools"
-  local sums_file
-  sums_file="$(dirname "$tarball")/SHA256SUMS.txt"
-  if [[ -f "$sums_file" ]] && command -v sha256sum >/dev/null 2>&1; then
-    local base
-    base="$(basename "$tarball")"
-    if grep -q "  ${base}\$" "$sums_file"; then
-      (cd "$(dirname "$tarball")" && grep "  ${base}\$" SHA256SUMS.txt | sha256sum -c --status) \
-        || die "SHA-256 verification failed for $tarball"
-    fi
-  fi
-  mkdir -p "$bin_dir"
-  tar -xzf "$tarball" -C "$bin_dir"
   if [[ -d "$bin_dir/.bundle-meta/ai_kit" ]]; then
     mkdir -p "$lib_dir"
     rm -rf "$lib_dir/ai_kit"
@@ -42,6 +30,10 @@ install_bundle_tarball() {
   fi
   rm -rf "$bin_dir/.bundle-meta"
   chmod +x "$bin_dir"/* 2>/dev/null || true
+  if [[ -x "$bin_dir/ast-grep" ]]; then
+    ln -sf "ast-grep" "$bin_dir/sg"
+  fi
+  printf '%s\n' "$mode" > "$bin_dir/.installed-mode"
   if [[ "$bin_dir" != "/usr/local/bin" && -d /usr/local/bin && -w /usr/local/bin ]]; then
     local f name target
     for f in "$bin_dir"/*; do
@@ -52,23 +44,69 @@ install_bundle_tarball() {
     done
   fi
   export PATH="$bin_dir:$PATH"
+}
+
+install_bundle_tarball() {
+  local tarball="$1" mode="${2:-core}"
+  local bin_dir="${BIN_DIR:-$HOME/.local/bin}"
+  local sums_file
+  sums_file="$(dirname "$tarball")/SHA256SUMS.txt"
+  if [[ -f "$sums_file" ]] && command -v sha256sum >/dev/null 2>&1; then
+    local base
+    base="$(basename "$tarball")"
+    if grep -q "  ${base}\$" "$sums_file"; then
+      (cd "$(dirname "$tarball")" && grep "  ${base}\$" SHA256SUMS.txt | sha256sum -c --status) \
+        || die "SHA-256 verification failed for $tarball"
+    fi
+  fi
+  mkdir -p "$bin_dir"
+  if [[ "$tarball" == *.tar.zst ]]; then
+    zstd -d -q -c "$tarball" | tar -xf - -C "$bin_dir"
+  else
+    tar -xzf "$tarball" -C "$bin_dir"
+  fi
+  finalize_bin_dir "$bin_dir" "$mode"
   echo "installed offline bundle from $tarball into $bin_dir"
+}
+
+stream_remote_bundle() {
+  local mode="${1:-core}"
+  local bin_dir="${BIN_DIR:-$HOME/.local/bin}"
+  command -v curl >/dev/null 2>&1 || return 1
+  mkdir -p "$bin_dir"
+  if command -v zstd >/dev/null 2>&1; then
+    if curl -fsSL "${TOOLS_BUNDLE_BASE}/${mode}-linux-x86_64.tar.zst" 2>/dev/null | zstd -d -q | tar -xf - -C "$bin_dir"; then
+      finalize_bin_dir "$bin_dir" "$mode"
+      echo "installed antigravity-cloud-tools (--$mode, stream .tar.zst) into $bin_dir"
+      return 0
+    fi
+  fi
+  if curl -fsSL "${TOOLS_BUNDLE_BASE}/${mode}-linux-x86_64.tar.gz" 2>/dev/null | tar -xzf - -C "$bin_dir"; then
+    finalize_bin_dir "$bin_dir" "$mode"
+    echo "installed antigravity-cloud-tools (--$mode, stream .tar.gz) into $bin_dir"
+    return 0
+  fi
+  return 1
 }
 
 find_local_bundle() {
   local mode="${1:-core}" script_dir
   script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  local cand
-  for cand in \
-    "./${mode}-linux-x86_64.tar.gz" \
-    "$script_dir/${mode}-linux-x86_64.tar.gz" \
-    "$script_dir/../_tools/${mode}-linux-x86_64.tar.gz" \
-    "./core-linux-x86_64.tar.gz" \
-    "./slim-linux-x86_64.tar.gz"; do
-    if [[ -f "$cand" ]]; then
-      echo "$cand"
-      return 0
-    fi
+  local -a exts=("tar.gz")
+  command -v zstd >/dev/null 2>&1 && exts=("tar.zst" "tar.gz")
+  local ext cand
+  for ext in "${exts[@]}"; do
+    for cand in \
+      "./${mode}-linux-x86_64.${ext}" \
+      "$script_dir/${mode}-linux-x86_64.${ext}" \
+      "$script_dir/../_tools/${mode}-linux-x86_64.${ext}" \
+      "./core-linux-x86_64.${ext}" \
+      "./slim-linux-x86_64.${ext}"; do
+      if [[ -f "$cand" ]]; then
+        echo "$cand"
+        return 0
+      fi
+    done
   done
   return 1
 }
@@ -81,21 +119,24 @@ install_tools() {
     return 0
   fi
   if [[ -n "$bundle" && -f "$bundle" ]]; then
-    install_bundle_tarball "$bundle"
+    install_bundle_tarball "$bundle" "$mode"
     return 0
   fi
   local local_bundle
   if local_bundle="$(find_local_bundle "$mode")"; then
-    install_bundle_tarball "$local_bundle"
+    install_bundle_tarball "$local_bundle" "$mode"
     return 0
   fi
-  if command -v curl >/dev/null 2>&1 && curl -fsSL "$TOOLS_RAW" | bash -s -- "--$mode"; then
+  if stream_remote_bundle "$mode"; then
+    return 0
+  fi
+  if command -v curl >/dev/null 2>&1 && curl -fsSL "$TOOLS_RAW" | bash -s -- "--$mode" --fast; then
     echo "installed antigravity-cloud-tools (--$mode)"
   else
     local tmp="/tmp/antigravity-cloud-tools"
     rm -rf "$tmp"
-    git clone --depth 1 "$TOOLS_REPO.git" "$tmp"
-    bash "$tmp/install.sh" "--$mode"
+    git clone --depth 1 -q "$TOOLS_REPO.git" "$tmp"
+    bash "$tmp/install.sh" "--$mode" --fast
   fi
 }
 
@@ -122,13 +163,24 @@ clone_github_repo() {
   else
     url="https://github.com/${spec%.git}.git"
   fi
+  local -a git_auth=()
+  [[ -n "$token" ]] && git_auth=(-c "http.extraHeader=Authorization: Bearer ${token}")
+  if [[ -d "$dest/.git" ]]; then
+    local cur_url
+    cur_url="$(git -C "$dest" remote get-url origin 2>/dev/null || true)"
+    if [[ "${cur_url%.git}.git" == "$url" ]]; then
+      local ref="${branch:-HEAD}"
+      if git "${git_auth[@]}" -C "$dest" fetch --depth 1 -q origin "$ref" 2>/dev/null; then
+        git -C "$dest" reset --hard -q FETCH_HEAD
+        git -C "$dest" clean -fdx -q
+        return 0
+      fi
+    fi
+  fi
+  rm -rf "$dest"
   local -a args=(clone --depth 1 -q)
   [[ -n "$branch" ]] && args+=(--branch "$branch")
-  if [[ -n "$token" ]]; then
-    git -c "http.extraHeader=Authorization: Bearer ${token}" "${args[@]}" "$url" "$dest"
-  else
-    git "${args[@]}" "$url" "$dest"
-  fi
+  git "${git_auth[@]}" "${args[@]}" "$url" "$dest"
 }
 
 cmd_digest() {
@@ -180,9 +232,13 @@ cmd_init() {
       *) workdir="$1"; shift ;;
     esac
   done
-  [[ -n "$tools_mode" ]] && install_tools "$tools_mode" "$bundle_path"
-  rm -rf "$workdir"
+  local tools_pid=""
+  if [[ -n "$tools_mode" ]]; then
+    install_tools "$tools_mode" "$bundle_path" &
+    tools_pid=$!
+  fi
   if [[ -f "$src" ]]; then
+    rm -rf "$workdir"
     mkdir -p "$workdir"
     extract_zip "$src" "$workdir"
     git -C "$workdir" init -q -b main
@@ -191,7 +247,12 @@ cmd_init() {
   elif [[ "$src" =~ ^(github:)?[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(@[A-Za-z0-9._/-]+)?$ || "$src" == https://github.com/* ]]; then
     clone_github_repo "$src" "$workdir"
   else
+    [[ -n "$tools_pid" ]] && wait "$tools_pid" || true
     die "source not found or invalid GitHub spec: $src"
+  fi
+  if [[ -n "$tools_pid" ]]; then
+    wait "$tools_pid" || die "tool installation failed"
+    export PATH="$HOME/.local/bin:$PATH"
   fi
   echo "ready: $workdir (edit files then run: bash cloud-bootstrap.sh pack $workdir)"
   (( run_digest == 1 )) && cmd_digest "$workdir"
