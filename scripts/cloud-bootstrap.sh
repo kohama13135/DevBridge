@@ -4,14 +4,14 @@
 #
 # Usage:
 #   eval "$(bash cloud-bootstrap.sh gh-token [project] [--read|--write])"
-#   bash cloud-bootstrap.sh gh-clone <repo|owner/repo[@branch]> [workdir] [--branch <name>] [--digest]
-#   bash cloud-bootstrap.sh gh-start <project> [workdir] [--read|--write] [--branch <name>] [--tools slim|core] [--digest]
+#   bash cloud-bootstrap.sh gh-clone <repo|owner/repo[@branch]> [workdir] [--branch <name>] [--tools slim|core|full] [--digest]
+#   bash cloud-bootstrap.sh gh-start <project> [workdir] [--read|--write] [--branch <name>] [--tools slim|core|full] [--digest]
 #   bash cloud-bootstrap.sh gh-pr [workdir] [--title "..."] [--body "..."] [--base main]
 #   bash cloud-bootstrap.sh gh-repos
-#   bash cloud-bootstrap.sh init <owner/repo[@branch]|github-url> [workdir] [--tools slim|core] [--digest]
-#   bash cloud-bootstrap.sh ready [workdir] [--tools slim|core]
+#   bash cloud-bootstrap.sh init <owner/repo[@branch]|github-url> [workdir] [--tools slim|core|full] [--digest]
+#   bash cloud-bootstrap.sh ready [workdir] [--tools slim|core|full]
 #   bash cloud-bootstrap.sh digest [workdir] [max_lines_per_md]
-#   bash cloud-bootstrap.sh tools [slim|core|<path-to-tar.gz>]
+#   bash cloud-bootstrap.sh tools [slim|core|full|<path-to-tar.gz>]
 #   bash cloud-bootstrap.sh status [workdir]
 set -euo pipefail
 
@@ -245,16 +245,22 @@ print("# issued 1h %s token for %s (expires %s)" % (d.get("scope", "write"), d["
 
 cmd_gh_clone() {
   local spec="${1:-}"
-  [[ -n "$spec" ]] || die "Usage: bash cloud-bootstrap.sh gh-clone <repo|owner/repo[@branch]> [workdir] [--branch <name>] [--digest]"
+  [[ -n "$spec" ]] || die "Usage: bash cloud-bootstrap.sh gh-clone <repo|owner/repo[@branch]> [workdir] [--branch <name>] [--tools slim|core|full] [--digest]"
   shift
-  local workdir="" branch="" run_digest=0
+  local workdir="" branch="" tools_mode="" run_digest=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --branch) branch="${2:-}"; shift 2 ;;
+      --tools) tools_mode="${2:-core}"; shift 2 ;;
       --digest) run_digest=1; shift ;;
       *) workdir="$1"; shift ;;
     esac
   done
+  local tools_pid=""
+  if [[ -n "$tools_mode" ]]; then
+    install_tools "$tools_mode" &
+    tools_pid=$!
+  fi
   if [[ "$spec" != */* && "$spec" != https://* ]]; then
     local owner="${DEVBRIDGE_OWNER:-kohama13135}"
     spec="${owner}/${spec}"
@@ -265,6 +271,10 @@ cmd_gh_clone() {
   [[ -n "$workdir" ]] || workdir="/tmp/${repo_base}"
   clone_github_repo "$spec" "$workdir"
   [[ -n "$branch" ]] && git -C "$workdir" checkout -B "$branch" -q
+  if [[ -n "$tools_pid" ]]; then
+    wait "$tools_pid" || die "tool installation failed"
+    export PATH="$HOME/.local/bin:$PATH"
+  fi
   echo "cloned: $workdir ($spec${branch:+, branch=$branch})"
   (( run_digest == 1 )) && cmd_digest "$workdir"
 }
