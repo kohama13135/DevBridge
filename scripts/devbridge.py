@@ -17,6 +17,7 @@ COMMANDS: dict[str, tuple[str, list[str]]] = {
     "doctor": ("doctor.py", []),
     "refresh-token": ("refresh_token.py", []),
     "apply-local": ("apply_local_patch.py", []),
+    "env-pack": ("export_env_pack.py", []),
 }
 
 

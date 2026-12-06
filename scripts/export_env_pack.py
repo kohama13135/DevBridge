@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Export a sanitized Antigravity Environment Pack (rules, agents, skills, CLI inventory) for sharing with other AIs."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"), "<redacted-github-token>"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "<redacted-github-pat>"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"), "<redacted-google-api-key>"),
+    (re.compile(r"\bGOCSPX-[0-9A-Za-z_-]{16,}\b"), "<redacted-google-secret>"),
+    (re.compile(r"\b1//[0-9A-Za-z_-]{20,}\b"), "<redacted-refresh-token>"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "<redacted-api-key>"),
+    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{20,}"), r"\1<redacted-bearer>"),
+    (re.compile(r"\b[A-Za-z0-9._%+-]+@(?!example\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "<redacted-email>"),
+)
+
+CORE_PREAMBLE = """# Antigravity Environment Pack (Core)
+
+Attach this file together with a project's `repo-bundle.md` so another AI (Gemini App, Google AI Studio, etc.)
+can reproduce the Antigravity working style, rules, subagent contracts, and CLI tool preferences.
+
+- Follow the global and conditional rules below.
+- When suggesting shell commands, prefer the installed token-efficient CLIs and `~/.local/bin` helpers listed at the end.
+- All local user paths and secrets have been sanitized.
+"""
+
+SKILLS_PREAMBLE = """# Antigravity Environment Pack (Skills & Workflows)
+
+Optional companion bundle to `antigravity-env-core.md`. Attach when tasks involve specific skills or multi-agent workflows.
+"""
+
+
+def sanitize_text(text: str, home_dir: Path | None = None) -> str:
+    home = str((home_dir or Path.home()).resolve())
+    home_fwd = home.replace("\\", "/")
+    out = text.replace(home, "~").replace(home_fwd, "~")
+    for pattern, repl in SECRET_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out
+
+
+def _extract_first_docline(path: Path) -> str:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[:15]
+    except OSError:
+        return ""
+    for line in lines:
+        s = line.strip()
+        if not s or s.startswith(("#!", "from __future__")):
+            continue
+        if s.startswith(('"""', "'''")):
+            cleaned = s.strip("\"' ")
+            if cleaned:
+                return cleaned
+        if s.startswith("#") and not s.startswith("#!"):
+            cleaned = s.lstrip("# ").strip()
+            if cleaned and not cleaned.lower().startswith(("coding:", "type:")):
+                return cleaned
+    return ""
+
+
+def scan_local_bin(local_bin: Path) -> tuple[list[tuple[str, str]], list[str]]:
+    if not local_bin.is_dir():
+        return [], []
+    helpers: list[tuple[str, str]] = []
+    binaries: list[str] = []
+    for item in sorted(local_bin.iterdir(), key=lambda p: p.name.lower()):
+        if not item.is_file():
+            continue
+        suf = item.suffix.lower()
+        if suf in (".py", ".ps1"):
+            helpers.append((item.stem, _extract_first_docline(item)))
+        elif suf == ".exe":
+            binaries.append(item.stem)
+    return helpers, binaries
+
+
+def _render_section(title: str, rel_label: str, content: str) -> str:
+    return f"\n## {title}\n\n<!-- source: {rel_label} -->\n\n{content.strip()}\n"
+
+
+def build_env_pack(
+    *,
+    gemini_dir: Path | None = None,
+    local_bin: Path | None = None,
+    home_dir: Path | None = None,
+) -> tuple[str, str, dict[str, object]]:
+    home = home_dir or Path.home()
+    gdir = gemini_dir or (home / ".gemini")
+    cfg = gdir / "config"
+    lbin = local_bin or (home / ".local" / "bin")
+
+    core_parts = [CORE_PREAMBLE.strip()]
+    skills_parts = [SKILLS_PREAMBLE.strip()]
+    manifest_files: list[dict[str, object]] = []
+
+    def add_file(target_parts: list[str], title: str, path: Path, label: str) -> None:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        sanitized = sanitize_text(raw, home)
+        target_parts.append(_render_section(title, label, sanitized))
+        manifest_files.append({
+            "label": label,
+            "bytes": len(sanitized.encode("utf-8")),
+            "sha256": hashlib.sha256(sanitized.encode("utf-8")).hexdigest()[:16],
+        })
+
+    global_md = gdir / "GEMINI.md"
+    if global_md.is_file():
+        add_file(core_parts, "Global Rules (GEMINI.md)", global_md, "~/.gemini/GEMINI.md")
+
+    rules_dir = cfg / "rules"
+    if rules_dir.is_dir():
+        for md in sorted(rules_dir.glob("*.md")):
+            add_file(core_parts, f"Rule: {md.name}", md, f"~/.gemini/config/rules/{md.name}")
+
+    agents_dir = cfg / "agents"
+    if agents_dir.is_dir():
+        for md in sorted(agents_dir.glob("*/agent.md")):
+            add_file(core_parts, f"Agent: {md.parent.name}", md, f"~/.gemini/config/agents/{md.parent.name}/agent.md")
+
+    helpers, binaries = scan_local_bin(lbin)
+    if helpers or binaries:
+        inv_lines = ["## Installed Token-Efficient CLIs & Helpers (`~/.local/bin`)"]
+        if helpers:
+            inv_lines.append("\n### Custom Helpers")
+            for name, desc in helpers:
+                inv_lines.append(f"- `{name}`" + (f": {sanitize_text(desc, home)}" if desc else ""))
+        if binaries:
+            inv_lines.append("\n### Installed CLI Binaries")
+            inv_lines.append(", ".join(f"`{b}`" for b in binaries))
+        core_parts.append("\n" + "\n".join(inv_lines) + "\n")
+
+    skills_dir = cfg / "skills"
+    if skills_dir.is_dir():
+        for md in sorted(skills_dir.glob("*/SKILL.md")):
+            add_file(skills_parts, f"Skill: {md.parent.name}", md, f"~/.gemini/config/skills/{md.parent.name}/SKILL.md")
+
+    wf_dir = cfg / "workflows"
+    if wf_dir.is_dir():
+        wf_readme = wf_dir / "README.md"
+        if wf_readme.is_file():
+            add_file(skills_parts, "Workflows Overview", wf_readme, "~/.gemini/config/workflows/README.md")
+        wf_scripts = sorted(wf_dir.glob("*.py"))
+        if wf_scripts:
+            wf_lines = ["## Workflow Scripts (`~/.gemini/config/workflows/`)"]
+            for py in wf_scripts:
+                desc = sanitize_text(_extract_first_docline(py), home)
+                wf_lines.append(f"- `{py.name}`" + (f": {desc}" if desc else ""))
+            skills_parts.append("\n" + "\n".join(wf_lines) + "\n")
+
+    core_md = "\n".join(core_parts).rstrip() + "\n"
+    skills_md = "\n".join(skills_parts).rstrip() + "\n"
+    manifest: dict[str, object] = {
+        "schema_version": 1,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "core_bytes": len(core_md.encode("utf-8")),
+        "skills_bytes": len(skills_md.encode("utf-8")),
+        "files": manifest_files,
+        "cli_helpers": [name for name, _ in helpers],
+        "cli_binaries": binaries,
+    }
+    return core_md, skills_md, manifest
+
+
+def write_env_pack(out_dir: Path, core_md: str, skills_md: str, manifest: dict[str, object]) -> list[Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = [
+        out_dir / "antigravity-env-core.md",
+        out_dir / "antigravity-env-skills.md",
+        out_dir / "env-manifest.json",
+    ]
+    written[0].write_text(core_md, encoding="utf-8", newline="\n")
+    written[1].write_text(skills_md, encoding="utf-8", newline="\n")
+    written[2].write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    return written
+
+
+def upload_via_gdrive(files: list[Path], root_folder_id: str, folder_name: str = "_env") -> str:
+    from onboard_repo import _ensure_folder, _run_cmd, parse_folders_from_ls
+
+    gdrive_bin = shutil.which("gdrive") or "gdrive"
+    root_existing = parse_folders_from_ls(_run_cmd(["gdrive", "readonly", "ls", root_folder_id]))
+    env_folder_id = _ensure_folder(root_folder_id, folder_name, root_existing)
+    existing_files = parse_folders_from_ls(_run_cmd(["gdrive", "readonly", "ls", env_folder_id]))
+    for path in files:
+        if path.name in existing_files:
+            subprocess.run([gdrive_bin, "mutate", "update", existing_files[path.name], str(path)], check=True)
+        else:
+            subprocess.run([gdrive_bin, "mutate", "upload", "--parent", env_folder_id, str(path)], check=True)
+    return env_folder_id
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Export sanitized Antigravity Environment Pack for other AIs.")
+    parser.add_argument("--output-dir", type=Path, default=Path(".devbridge-env"), help="Output directory (default: .devbridge-env)")
+    parser.add_argument("--upload-root-id", help="Google Drive DevBridge root folder ID to upload into _env/")
+    parser.add_argument("--folder-name", default="_env", help="Subfolder name under DevBridge root (default: _env)")
+    args = parser.parse_args()
+
+    core_md, skills_md, manifest = build_env_pack()
+    written = write_env_pack(args.output_dir, core_md, skills_md, manifest)
+    print(f"exported {len(written)} files to {args.output_dir} (core={manifest['core_bytes']}B, skills={manifest['skills_bytes']}B)")
+
+    if args.upload_root_id:
+        try:
+            folder_id = upload_via_gdrive(written, args.upload_root_id, args.folder_name)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"error: upload failed: {exc}", file=sys.stderr)
+            return 1
+        print(f"uploaded to Drive folder {args.folder_name}/ (ID: {folder_id})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

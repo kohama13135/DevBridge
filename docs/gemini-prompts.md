@@ -28,3 +28,18 @@
 3. **自動 PR 化**: 最大 5 分以内に GAS ポーラーが検知し、GitHub 上で自動 PR 作成＋CI 実行が行われます。
    - 失敗時は `DevBridge/<repo>/failed/<name>.patch.error.txt` に原因が出力されます。
    - コンフリクト時はローカルで `python scripts/apply_local_patch.py <name>.patch --repo <path>` を使って手動適用できます。
+
+## 3. Antigravity 環境パックの同時読み込み（推奨）
+
+`DevBridge/_env/antigravity-env-core.md`（必要なら `antigravity-env-skills.md` も）を `latest-main.zip` と**一緒に添付**すると、Antigravity 上のルール・思考圧縮・リファクタリング方針・導入済み効率化 CLI 群をそのまま再現できます。
+
+- **更新コマンド（ローカル実行）**:
+  ```powershell
+  python scripts/devbridge.py env-pack --upload-root-id <DEVBRIDGE_ROOT_FOLDER_ID>
+  ```
+- **追加プロンプト例**:
+  ```text
+  あわせて添付した `antigravity-env-core.md` は私の Antigravity 環境ルールおよび導入済み CLI ツール一覧です。
+  このルール（最小 LOC・重複排除・トークン効率重視）に従って設計・パッチ作成・コマンド提案を行ってください。
+  ```
+

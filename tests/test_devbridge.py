@@ -20,6 +20,7 @@ ONBOARD_SCRIPT = ROOT / "scripts" / "onboard_repo.py"
 DOCTOR_SCRIPT = ROOT / "scripts" / "doctor.py"
 REFRESH_SCRIPT = ROOT / "scripts" / "refresh_token.py"
 CLI_SCRIPT = ROOT / "scripts" / "devbridge.py"
+ENV_PACK_SCRIPT = ROOT / "scripts" / "export_env_pack.py"
 
 
 def _load_module(name: str, path: Path):
@@ -249,8 +250,53 @@ class UnifiedCliTests(unittest.TestCase):
         cmd = self.mod.build_command("check", ["."])
         self.assertTrue(cmd[1].endswith("install_to_repo.py"))
         self.assertEqual(cmd[2:], ["--check", "."])
+        self.assertTrue(self.mod.build_command("env-pack", [])[1].endswith("export_env_pack.py"))
         with self.assertRaises(ValueError):
             self.mod.build_command("unknown", [])
+
+
+class EnvPackTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.mod = _load_module("export_env_pack", ENV_PACK_SCRIPT)
+
+    def test_sanitize_text_redacts_paths_and_secrets(self) -> None:
+        home = Path("C:/Users/alice")
+        raw = "path=C:\\Users\\alice\\.gemini token=ghp_123456789012345678901234 mail=alice@gmail.com"
+        sanitized = self.mod.sanitize_text(raw, home)
+        self.assertNotIn("alice", sanitized)
+        self.assertNotIn("ghp_", sanitized)
+        self.assertIn("~\\.gemini", sanitized)
+        self.assertIn("<redacted-github-token>", sanitized)
+        self.assertIn("<redacted-email>", sanitized)
+
+    def test_build_and_write_env_pack(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            gdir = home / ".gemini"
+            (gdir / "config" / "rules").mkdir(parents=True)
+            (gdir / "config" / "agents" / "scout").mkdir(parents=True)
+            (gdir / "config" / "skills" / "demo").mkdir(parents=True)
+            (home / ".local" / "bin").mkdir(parents=True)
+
+            (gdir / "GEMINI.md").write_text("# Global\nUse rg.\n", encoding="utf-8")
+            (gdir / "config" / "rules" / "r1.md").write_text("# Rule 1\n", encoding="utf-8")
+            (gdir / "config" / "agents" / "scout" / "agent.md").write_text("# Scout\n", encoding="utf-8")
+            (gdir / "config" / "skills" / "demo" / "SKILL.md").write_text("# Demo Skill\n", encoding="utf-8")
+            (home / ".local" / "bin" / "md-toc.py").write_text('"""Extract Markdown TOC."""\n', encoding="utf-8")
+            (home / ".local" / "bin" / "lizard.exe").write_bytes(b"")
+
+            core, skills, manifest = self.mod.build_env_pack(gemini_dir=gdir, local_bin=home / ".local" / "bin", home_dir=home)
+            self.assertIn("Global Rules", core)
+            self.assertIn("`md-toc`: Extract Markdown TOC.", core)
+            self.assertIn("`lizard`", core)
+            self.assertIn("Demo Skill", skills)
+            self.assertEqual(manifest["cli_helpers"], ["md-toc"])
+            self.assertEqual(manifest["cli_binaries"], ["lizard"])
+
+            out_dir = home / "out"
+            written = self.mod.write_env_pack(out_dir, core, skills, manifest)
+            self.assertEqual(len(written), 3)
+            self.assertTrue(all(p.is_file() for p in written))
 
 
 if __name__ == "__main__":

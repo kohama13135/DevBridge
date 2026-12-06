@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 
@@ -13,6 +14,8 @@ SUBFOLDERS = ("snapshot", "outbox", "processed", "failed")
 
 
 def _run_cmd(cmd: list[str]) -> str:
+    if cmd and cmd[0] == "gdrive":
+        cmd = [shutil.which("gdrive") or "gdrive", *cmd[1:]]
     proc = subprocess.run(cmd, text=True, capture_output=True, check=True)
     return proc.stdout
 
