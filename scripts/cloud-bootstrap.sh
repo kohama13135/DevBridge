@@ -18,6 +18,16 @@ install_bundle_tarball() {
   local bin_dir="${BIN_DIR:-$HOME/.local/bin}"
   local lib_dir="$HOME/.local/lib/ai-kit"
   local skill_dir="$HOME/.agents/skills/cloud-token-tools"
+  local sums_file
+  sums_file="$(dirname "$tarball")/SHA256SUMS.txt"
+  if [[ -f "$sums_file" ]] && command -v sha256sum >/dev/null 2>&1; then
+    local base
+    base="$(basename "$tarball")"
+    if grep -q "  ${base}\$" "$sums_file"; then
+      (cd "$(dirname "$tarball")" && grep "  ${base}\$" SHA256SUMS.txt | sha256sum -c --status) \
+        || die "SHA-256 verification failed for $tarball"
+    fi
+  fi
   mkdir -p "$bin_dir"
   tar -xzf "$tarball" -C "$bin_dir"
   if [[ -d "$bin_dir/.bundle-meta/ai_kit" ]]; then

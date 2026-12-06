@@ -32,7 +32,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
-          fetch-depth: 0
+          fetch-depth: 20
           token: ${{ env.PR_TOKEN }}
 
       - name: Download patch from Google Drive
@@ -62,6 +62,11 @@ jobs:
           git config user.name "devbridge-bot"
           git config user.email "devbridge-bot@users.noreply.github.com"
           git checkout -b "$BRANCH" origin/main
+
+          if git apply --numstat /tmp/drive-patch/incoming.patch 2>/dev/null | awk '{print $3}' | grep -qE '^(\.github/workflows/|tools/drive-bridge/)'; then
+            echo "Security block: patch modifies protected CI/bridge paths (.github/workflows/ or tools/drive-bridge/)." | tee /tmp/drive-patch/error.log
+            exit 1
+          fi
 
           if grep -qE '^From [0-9a-f]{40} ' /tmp/drive-patch/incoming.patch; then
             echo "Detected git format-patch (mbox); running git am --3way"

@@ -68,15 +68,8 @@ jobs:
           GDRIVE_SNAPSHOT_FOLDER_ID: ${{ secrets.GDRIVE_SNAPSHOT_FOLDER_ID }}
         run: |
           REPO_NAME="${GITHUB_REPOSITORY##*/}"
-          python3 tools/drive-bridge/drive_api.py upsert \
+          python3 tools/drive-bridge/drive_api.py upsert-batch \
             --folder-id "$GDRIVE_SNAPSHOT_FOLDER_ID" \
             --file latest-main.zip \
-            --name latest-main.zip
-          python3 tools/drive-bridge/drive_api.py upsert \
-            --folder-id "$GDRIVE_SNAPSHOT_FOLDER_ID" \
             --file manifest.json \
-            --name manifest.json
-          python3 tools/drive-bridge/drive_api.py upsert \
-            --folder-id "$GDRIVE_SNAPSHOT_FOLDER_ID" \
-            --file "${REPO_NAME}__overview.md" \
-            --name "${REPO_NAME}__overview.md"
+            --file "${REPO_NAME}__overview.md"

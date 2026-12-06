@@ -154,8 +154,16 @@ function moveToFailed_(file, failedFolder, githubRepo, reason, alertEmail) {
 }
 
 function getOrCreateSubfolder_(parent, name) {
+  const cache = CacheService.getScriptCache();
+  const key = 'folder:' + parent.getId() + ':' + name;
+  const cachedId = cache.get(key);
+  if (cachedId) {
+    try { return DriveApp.getFolderById(cachedId); } catch (_) { cache.remove(key); }
+  }
   const it = parent.getFoldersByName(name);
-  return it.hasNext() ? it.next() : parent.createFolder(name);
+  const folder = it.hasNext() ? it.next() : parent.createFolder(name);
+  cache.put(key, folder.getId(), 21600);
+  return folder;
 }
 
 function toHex_(digestBytes) {

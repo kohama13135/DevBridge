@@ -58,45 +58,66 @@ class DriveApiTests(unittest.TestCase):
             self.assertEqual(self.mod.get_access_token(), "tok123")
 
     def test_upsert_preserves_existing_id_and_creates_new(self) -> None:
+        fid = "folder123456"
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "manifest.json"
             p.write_text('{"ok":true}\n', encoding="utf-8", newline="\n")
             with mock.patch(
                 "urllib.request.urlopen",
                 side_effect=[
-                    _FakeResponse(b'{"files":[{"id":"existing-id","name":"manifest.json"}]}'),
-                    _FakeResponse(b'{"id":"existing-id","name":"manifest.json"}'),
+                    _FakeResponse(b'{"files":[{"id":"existing-id-123","name":"manifest.json"}]}'),
+                    _FakeResponse(b'{"id":"existing-id-123","name":"manifest.json"}'),
                 ],
             ) as m:
-                self.assertEqual(self.mod.upsert_file("tok", "f1", p), "existing-id")
+                self.assertEqual(self.mod.upsert_file("tok", fid, p), "existing-id-123")
                 self.assertEqual(m.call_args_list[1][0][0].method, "PATCH")
 
             with mock.patch(
                 "urllib.request.urlopen",
                 side_effect=[
                     _FakeResponse(b'{"files":[]}'),
-                    _FakeResponse(b'{"id":"new-id","name":"manifest.json"}'),
+                    _FakeResponse(b'{"id":"new-id-123456","name":"manifest.json"}'),
                 ],
             ) as m:
-                self.assertEqual(self.mod.upsert_file("tok", "f1", p), "new-id")
+                self.assertEqual(self.mod.upsert_file("tok", fid, p), "new-id-123456")
                 self.assertEqual(m.call_args_list[1][0][0].method, "POST")
 
+    def test_upsert_batch_and_invalid_id(self) -> None:
+        fid = "folder123456"
+        with self.assertRaises(ValueError):
+            self.mod.find_file_in_folder("tok", "bad/id", "x")
+        with tempfile.TemporaryDirectory() as td:
+            p1, p2 = Path(td) / "a.txt", Path(td) / "b.txt"
+            p1.write_text("a\n", encoding="utf-8")
+            p2.write_text("b\n", encoding="utf-8")
+            with mock.patch(
+                "urllib.request.urlopen",
+                side_effect=[
+                    _FakeResponse(b'{"files":[{"id":"existing-a123","name":"a.txt"}]}'),
+                    _FakeResponse(b'{"id":"existing-a123","name":"a.txt"}'),
+                    _FakeResponse(b'{"id":"created-b1234","name":"b.txt"}'),
+                ],
+            ):
+                ids = self.mod.upsert_batch("tok", fid, [(p1, None), (p2, None)])
+                self.assertEqual(set(ids), {"existing-a123", "created-b1234"})
+
     def test_download_and_move(self) -> None:
+        file_id, failed_id = "fileid123456", "failed123456"
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "a.patch"
             with mock.patch("urllib.request.urlopen", return_value=_FakeResponse(b"diff --git a/x b/x\n")):
-                self.mod.download_file("tok", "fid1", out)
+                self.mod.download_file("tok", file_id, out)
             self.assertEqual(out.read_text(encoding="utf-8"), "diff --git a/x b/x\n")
 
             with mock.patch(
                 "urllib.request.urlopen",
                 side_effect=[
-                    _FakeResponse(b'{"parents":["processed"]}'),
-                    _FakeResponse(b'{"id":"fid1","parents":["failed"]}'),
+                    _FakeResponse(b'{"parents":["processed123"]}'),
+                    _FakeResponse(b'{"id":"fileid123456","parents":["failed123456"]}'),
                 ],
             ) as m:
-                self.mod.move_file("tok", "fid1", "failed")
-                self.assertIn("addParents=failed", m.call_args_list[1][0][0].full_url)
+                self.mod.move_file("tok", file_id, failed_id)
+                self.assertIn(f"addParents={failed_id}", m.call_args_list[1][0][0].full_url)
 
     def test_req_retries_transient_http_429(self) -> None:
         import urllib.error
