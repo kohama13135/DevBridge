@@ -295,9 +295,10 @@ class EnvPackTests(unittest.TestCase):
 
             out_dir = home / "out"
             written, changed1 = self.mod.write_env_pack(out_dir, core, skills, manifest)
-            self.assertEqual(len(written), 3)
-            self.assertEqual(changed1, 3)
+            self.assertEqual(len(written), 4)
+            self.assertEqual(changed1, 4)
             self.assertTrue(all(p.is_file() for p in written))
+            self.assertTrue((out_dir / "prompts.md").is_file())
             _, changed2 = self.mod.write_env_pack(out_dir, core, skills, manifest)
             self.assertEqual(changed2, 0)
 

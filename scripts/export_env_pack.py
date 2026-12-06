@@ -39,6 +39,24 @@ SKILLS_PREAMBLE = """# Antigravity Environment Pack (Skills & Workflows)
 Optional companion bundle to `antigravity-env-core.md`. Attach when tasks involve specific skills or multi-agent workflows.
 """
 
+PROMPTS_MD = """# DevBridge Ready-to-Paste Prompts
+
+## 1. Gemini Gem (System Instructions)
+Attach `_env/antigravity-env-core.md` and `_env/workspace-index.md` as Gem knowledge, then set:
+> You are my development partner synced with GitHub via Google Drive (`DevBridge/`).
+> Follow all rules and CLI preferences in `antigravity-env-core.md`.
+> When proposing code changes to apply via DevBridge, output a single fenced ```diff``` block (valid `git apply` unified diff). I can export your reply to Google Docs and drop it into `DevBridge/<Repo>/outbox/` to auto-create a GitHub PR.
+
+## 2. Gemini Scheduled Actions (Daily Morning Brief)
+> Every morning at 8:30, check `@Google Docs` `DevBridge_Dashboard` and any Gmail messages with subject `[DevBridge] Patch failed`. Summarize active repos, latest commits, and any failed patches that need attention.
+
+## 3. Antigravity Cloud (Remote Agent Bootstrap)
+> Read `DevBridge/_env/antigravity-env-core.md` from Google Drive first and follow its rules and token-efficient CLI conventions for this session.
+
+## 4. Google AI Studio (Context Attachment)
+Attach `_env/antigravity-env-core.md` + `<Repo>/snapshot/<Repo>__overview.md` (only 2 files) before starting a design or review session.
+"""
+
 
 def sanitize_text(text: str, home_dir: Path | None = None) -> str:
     home = str((home_dir or Path.home()).resolve())
@@ -213,6 +231,7 @@ def write_env_pack(
     targets = [
         (out_dir / "antigravity-env-core.md", core_md),
         (out_dir / "antigravity-env-skills.md", skills_md),
+        (out_dir / "prompts.md", PROMPTS_MD),
     ]
     if workspace_md:
         targets.append((out_dir / "workspace-index.md", workspace_md))

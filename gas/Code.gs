@@ -36,8 +36,11 @@ function pollOutboxesLocked_() {
       const files = outbox.getFiles();
       while (files.hasNext()) {
         const file = files.next();
-        if (file.getName().toLowerCase().endsWith('.patch')) {
+        const lower = file.getName().toLowerCase();
+        if (lower.endsWith('.patch')) {
           processPatchFile_(file, repoMap[repoFolderName], pat, processed, failed, maxBytes, alertEmail);
+        } else if (file.getMimeType() === MimeType.GOOGLE_DOCS || lower.endsWith('.md') || lower.endsWith('.txt')) {
+          processDocOrTextOutbox_(file, outbox, repoMap[repoFolderName], pat, processed, failed, maxBytes, alertEmail);
         }
       }
     } catch (err) {
@@ -75,6 +78,66 @@ function processPatchFile_(file, githubRepo, pat, processedFolder, failedFolder,
   } else {
     moveToFailed_(file, failedFolder, githubRepo, 'GitHub repository_dispatch failed (HTTP ' + code + '):\n' + resp.getContentText(), alertEmail);
   }
+}
+
+function extractPatchText_(raw) {
+  const fenced = raw.match(/```(?:diff|patch)\s*\r?\n([\s\S]*?)```/i);
+  if (fenced) return fenced[1].trim() + '\n';
+  const idx = raw.search(/^(?:diff --git |From [0-9a-f]{40} |--- )/m);
+  return idx >= 0 ? raw.slice(idx).trim() + '\n' : '';
+}
+
+function processDocOrTextOutbox_(file, outbox, githubRepo, pat, processedFolder, failedFolder, maxBytes, alertEmail) {
+  try {
+    const raw = file.getMimeType() === MimeType.GOOGLE_DOCS
+      ? DocumentApp.openById(file.getId()).getBody().getText()
+      : file.getBlob().getDataAsString('UTF-8');
+    const patchText = extractPatchText_(raw);
+    if (!patchText) {
+      return moveToFailed_(file, failedFolder, githubRepo, 'No unified diff/patch block found in ' + file.getName(), alertEmail);
+    }
+    const base = file.getName().replace(/\.(md|txt)$/i, '');
+    const patchFile = outbox.createFile(base + '.patch', patchText, MimeType.PLAIN_TEXT);
+    file.moveTo(processedFolder);
+    processPatchFile_(patchFile, githubRepo, pat, processedFolder, failedFolder, maxBytes, alertEmail);
+  } catch (err) {
+    moveToFailed_(file, failedFolder, githubRepo, 'Failed to extract patch: ' + err, alertEmail);
+  }
+}
+
+function syncDashboardDoc() {
+  const props = PropertiesService.getScriptProperties();
+  const rootId = props.getProperty('DEVBRIDGE_ROOT_FOLDER_ID');
+  const repoMapRaw = props.getProperty('REPO_MAP_JSON');
+  if (!rootId || !repoMapRaw) throw new Error('Missing DEVBRIDGE_ROOT_FOLDER_ID or REPO_MAP_JSON');
+
+  const root = DriveApp.getFolderById(rootId);
+  const lines = ['DevBridge Dashboard (auto-updated ' + new Date().toISOString() + ')', ''];
+  const envIt = root.getFoldersByName('_env');
+  if (envIt.hasNext()) {
+    const wsIt = envIt.next().getFilesByName('workspace-index.md');
+    if (wsIt.hasNext()) lines.push(wsIt.next().getBlob().getDataAsString('UTF-8').trim(), '');
+  }
+  lines.push('## Repository Snapshots', '');
+  const repoMap = JSON.parse(repoMapRaw);
+  Object.keys(repoMap).forEach(function (name) {
+    const snap = getOrCreateSubfolder_(getOrCreateSubfolder_(root, name), 'snapshot');
+    const mIt = snap.getFilesByName('manifest.json');
+    if (mIt.hasNext()) {
+      const m = JSON.parse(mIt.next().getBlob().getDataAsString('UTF-8'));
+      lines.push('- ' + name + ' (' + m.branch + '@' + m.short_sha + ', ' + m.committed_at + '): ' + m.commit_subject);
+    } else {
+      lines.push('- ' + name + ': (no snapshot yet)');
+    }
+  });
+
+  const docName = 'DevBridge_Dashboard';
+  const existing = root.getFilesByName(docName);
+  const doc = existing.hasNext() ? DocumentApp.openById(existing.next().getId()) : DocumentApp.create(docName);
+  if (!existing.hasNext()) DriveApp.getFileById(doc.getId()).moveTo(root);
+  doc.getBody().setText(lines.join('\n') + '\n');
+  doc.saveAndClose();
+  Logger.log('Updated %s (%s)', docName, doc.getId());
 }
 
 function moveToFailed_(file, failedFolder, githubRepo, reason, alertEmail) {
