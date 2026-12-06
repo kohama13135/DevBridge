@@ -1,9 +1,0 @@
-{
-  "version": "0.3.0",
-  "installed_at": "2026-12-06T10:47:27Z",
-  "files": {
-    ".github/workflows/sync-drive-snapshot.yml": "0d77edbb265d4b471659fe82555a1ec8b1490bf35b991d2286ed8cd9cdc613dd",
-    ".github/workflows/apply-drive-patch.yml": "752297d3699b67958f789f9ab1826c297f3f5974834f0d7ad03023d171be6eda",
-    "tools/drive-bridge/drive_api.py": "b0ff51d88bcb0b4232b3193e6efd05a29c6c9fa9dfa9569dc997972117f1ccad"
-  }
-}
