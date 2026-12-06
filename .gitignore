@@ -5,3 +5,4 @@ __pycache__/
 *.secret*
 credentials*.json
 token*.json
+.clasp.json

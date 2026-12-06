@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Minimal stdlib-only Google Drive API v3 helper for DevBridge (OAuth Refresh Token)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+DRIVE_API = "https://www.googleapis.com/drive/v3/files"
+DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
+
+
+def _req(url: str, *, method: str = "GET", headers: dict[str, str] | None = None, data: bytes | None = None) -> bytes:
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {exc.code} {method} {url}: {body[:500]}") from exc
+
+
+def get_access_token() -> str:
+    payload = urllib.parse.urlencode({
+        "client_id": os.environ["GDRIVE_CLIENT_ID"],
+        "client_secret": os.environ["GDRIVE_CLIENT_SECRET"],
+        "refresh_token": os.environ["GDRIVE_REFRESH_TOKEN"],
+        "grant_type": "refresh_token",
+    }).encode("utf-8")
+    raw = _req(TOKEN_URL, method="POST", headers={"Content-Type": "application/x-www-form-urlencoded"}, data=payload)
+    return str(json.loads(raw)["access_token"])
+
+
+def find_file_in_folder(token: str, folder_id: str, name: str) -> str | None:
+    escaped = name.replace("\\", "\\\\").replace("'", "\\'")
+    q = f"'{folder_id}' in parents and name = '{escaped}' and trashed = false"
+    params = urllib.parse.urlencode({"q": q, "fields": "files(id,name)", "pageSize": "5"})
+    raw = _req(f"{DRIVE_API}?{params}", headers={"Authorization": f"Bearer {token}"})
+    files = json.loads(raw).get("files", [])
+    return files[0]["id"] if files else None
+
+
+def upsert_file(token: str, folder_id: str, local_path: Path, remote_name: str | None = None) -> str:
+    name = remote_name or local_path.name
+    content = local_path.read_bytes()
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    existing_id = find_file_in_folder(token, folder_id, name)
+
+    if existing_id:
+        url = f"{DRIVE_UPLOAD}/{existing_id}?uploadType=media&fields=id,name"
+        raw = _req(url, method="PATCH", headers={"Authorization": f"Bearer {token}", "Content-Type": mime}, data=content)
+        file_id = str(json.loads(raw)["id"])
+        print(f"updated {name} (id={file_id}, bytes={len(content)})")
+        return file_id
+
+    boundary = "devbridge_multipart_boundary_7f9a2b"
+    meta = json.dumps({"name": name, "parents": [folder_id]}).encode("utf-8")
+    body = (
+        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode("utf-8")
+        + meta
+        + f"\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n".encode("utf-8")
+        + content
+        + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    )
+    url = f"{DRIVE_UPLOAD}?uploadType=multipart&fields=id,name"
+    raw = _req(
+        url,
+        method="POST",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": f"multipart/related; boundary={boundary}"},
+        data=body,
+    )
+    file_id = str(json.loads(raw)["id"])
+    print(f"created {name} (id={file_id}, bytes={len(content)})")
+    return file_id
+
+
+def download_file(token: str, file_id: str, output_path: Path) -> None:
+    url = f"{DRIVE_API}/{urllib.parse.quote(file_id)}?alt=media"
+    data = _req(url, headers={"Authorization": f"Bearer {token}"})
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_bytes(data)
+    print(f"downloaded {file_id} -> {output_path} ({len(data)} bytes)")
+
+
+def move_file(token: str, file_id: str, target_folder_id: str) -> None:
+    meta_raw = _req(
+        f"{DRIVE_API}/{urllib.parse.quote(file_id)}?fields=parents",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    prev_parents = ",".join(json.loads(meta_raw).get("parents", []))
+    params = {"addParents": target_folder_id, "fields": "id,parents"}
+    if prev_parents:
+        params["removeParents"] = prev_parents
+    url = f"{DRIVE_API}/{urllib.parse.quote(file_id)}?{urllib.parse.urlencode(params)}"
+    _req(url, method="PATCH", headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, data=b"{}")
+    print(f"moved {file_id} -> folder {target_folder_id}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="DevBridge Google Drive API helper")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_up = sub.add_parser("upsert", help="Upload or overwrite a file in a Drive folder (preserves file ID)")
+    p_up.add_argument("--folder-id", required=True)
+    p_up.add_argument("--file", required=True, type=Path)
+    p_up.add_argument("--name", default=None)
+
+    p_dl = sub.add_parser("download", help="Download a file by Drive file ID")
+    p_dl.add_argument("--file-id", required=True)
+    p_dl.add_argument("--output", required=True, type=Path)
+
+    p_fail = sub.add_parser("mark-failed", help="Move a patch file to failed/ and upload error log")
+    p_fail.add_argument("--file-id", required=True)
+    p_fail.add_argument("--failed-folder-id", required=True)
+    p_fail.add_argument("--error-log", required=True, type=Path)
+    p_fail.add_argument("--error-name", required=True)
+
+    args = parser.parse_args()
+    token = get_access_token()
+
+    if args.cmd == "upsert":
+        upsert_file(token, args.folder_id, args.file, args.name)
+    elif args.cmd == "download":
+        download_file(token, args.file_id, args.output)
+    elif args.cmd == "mark-failed":
+        move_file(token, args.file_id, args.failed_folder_id)
+        upsert_file(token, args.failed_folder_id, args.error_log, args.error_name)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(1)
