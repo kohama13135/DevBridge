@@ -1,6 +1,21 @@
-# Gemini アプリ / Google AI Studio 運用プロンプト集
+# Gemini タスク / Google AI Studio 運用プロンプト集
 
-`DevBridge/<repo>/snapshot/latest-main.zip`（および `manifest.json`）を Gemini アプリや Google AI Studio に添付して、`outbox/` へ投入できる `.patch` を生成させるための定番プロンプトです。
+## 0. Linux サンドボックス（Gemini タスク機能 / AI Studio / Antigravity Cloud）向け：ZIP 添付不要・1 行起動
+
+Linux サンドボックスが使える環境では、`latest-main.zip` を手動添付する必要はありません。以下の 1 行で **GitHub から直接取得 ＋ 効率化ツール導入 ＋ 主要 `.md` 要約** を完了できます。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kohama13135/DevBridge/main/scripts/cloud-bootstrap.sh \
+  | bash -s -- init kohama13135/DevBridge --tools core --digest
+```
+
+- ブランチ指定: `kohama13135/DevBridge@main`
+- プライベートリポジトリ: `GITHUB_TOKEN=<PAT>` を環境変数に渡して実行
+- 編集後のパッチ出力: `bash cloud-bootstrap.sh pack /tmp/devbridge-work out.patch`
+
+---
+
+`DevBridge/<repo>/snapshot/latest-main.zip`（および `manifest.json`）を添付して、`outbox/` へ投入できる `.patch` を生成させるための定番プロンプトです。
 
 ## 1. コード修正パッチ生成（基本テンプレート）
 

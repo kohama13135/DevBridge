@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # DevBridge Linux Cloud Bootstrap (Cloud Antigravity / Gemini Task / AI Studio Build)
 # Usage:
-#   bash cloud-bootstrap.sh init <latest-main.zip> [workdir] [--tools slim|core] [--bundle <tar.gz>]
+#   bash cloud-bootstrap.sh init <zip|owner/repo[@branch]|github-url> [workdir] [--tools slim|core] [--bundle <tar.gz>] [--digest]
+#   bash cloud-bootstrap.sh digest [workdir] [max_lines_per_md]
 #   bash cloud-bootstrap.sh pack [workdir] [output.patch]
 #   bash cloud-bootstrap.sh tools [slim|core|<path-to-tar.gz>]
 #   bash cloud-bootstrap.sh status [workdir]
@@ -109,26 +110,92 @@ extract_zip() {
   fi
 }
 
+clone_github_repo() {
+  local spec="$1" dest="$2" branch="" url="" token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  spec="${spec#github:}"
+  if [[ "$spec" == *@* && "$spec" != https://* ]]; then
+    branch="${spec#*@}"
+    spec="${spec%%@*}"
+  fi
+  if [[ "$spec" == https://github.com/* ]]; then
+    url="${spec%.git}.git"
+  else
+    url="https://github.com/${spec%.git}.git"
+  fi
+  local -a args=(clone --depth 1 -q)
+  [[ -n "$branch" ]] && args+=(--branch "$branch")
+  if [[ -n "$token" ]]; then
+    git -c "http.extraHeader=Authorization: Bearer ${token}" "${args[@]}" "$url" "$dest"
+  else
+    git "${args[@]}" "$url" "$dest"
+  fi
+}
+
+cmd_digest() {
+  local workdir="${1:-/tmp/devbridge-work}"
+  local max_lines="${2:-120}"
+  [[ -d "$workdir" ]] || die "workdir not found: $workdir"
+  echo "# DevBridge Project Digest ($workdir)"
+  if [[ -d "$workdir/.git" ]]; then
+    echo "- HEAD: $(git -C "$workdir" log -1 --oneline 2>/dev/null || echo 'unknown')"
+    echo ""
+    echo "## Files (first 120)"
+    git -C "$workdir" ls-files | head -n 120 | sed 's/^/- /'
+  fi
+  local -a md_files=()
+  local f
+  for f in "$workdir/README.md" "$workdir/AGENTS.md" "$workdir/CLAUDE.md"; do
+    [[ -f "$f" ]] && md_files+=("$f")
+  done
+  if [[ -d "$workdir/docs" ]]; then
+    while IFS= read -r f; do
+      md_files+=("$f")
+    done < <(find "$workdir/docs" -maxdepth 2 -type f -name '*.md' | sort)
+  fi
+  for f in ./antigravity-env-*.md; do
+    [[ -f "$f" ]] && md_files+=("$f")
+  done
+  for f in "${md_files[@]}"; do
+    local total
+    total=$(wc -l < "$f" | tr -d ' ')
+    echo ""
+    echo "## ${f#"$workdir"/} (${total} lines)"
+    head -n "$max_lines" "$f"
+    if (( total > max_lines )); then
+      echo "... (truncated at ${max_lines}/${total} lines)"
+    fi
+  done
+}
+
 cmd_init() {
-  local zip_path="${1:-}"
-  [[ -n "$zip_path" && -f "$zip_path" ]] || die "usage: cloud-bootstrap.sh init <latest-main.zip> [workdir] [--tools slim|core]"
+  local src="${1:-}"
+  [[ -n "$src" ]] || die "usage: cloud-bootstrap.sh init <zip|owner/repo[@branch]|github-url> [workdir] [--tools slim|core] [--digest]"
   shift
-  local workdir="/tmp/devbridge-work" tools_mode="" bundle_path=""
+  local workdir="/tmp/devbridge-work" tools_mode="" bundle_path="" run_digest=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --tools) tools_mode="${2:-core}"; shift 2 ;;
       --bundle) bundle_path="${2:-}"; tools_mode="${tools_mode:-core}"; shift 2 ;;
+      --digest) run_digest=1; shift ;;
       *) workdir="$1"; shift ;;
     esac
   done
   [[ -n "$tools_mode" ]] && install_tools "$tools_mode" "$bundle_path"
   rm -rf "$workdir"
-  mkdir -p "$workdir"
-  extract_zip "$zip_path" "$workdir"
-  git -C "$workdir" init -q -b main
-  git -C "$workdir" add -A
-  git -C "$workdir" -c user.name="DevBridge" -c user.email="devbridge@local" commit -q -m "snapshot-base"
-  echo "ready: $workdir (baseline commit created; edit files then run: bash cloud-bootstrap.sh pack $workdir)"
+  if [[ -f "$src" ]]; then
+    mkdir -p "$workdir"
+    extract_zip "$src" "$workdir"
+    git -C "$workdir" init -q -b main
+    git -C "$workdir" add -A
+    git -C "$workdir" -c user.name="DevBridge" -c user.email="devbridge@local" commit -q -m "snapshot-base"
+  elif [[ "$src" =~ ^(github:)?[A-Za-z0-9._-]+/[A-Za-z0-9._-]+(@[A-Za-z0-9._/-]+)?$ || "$src" == https://github.com/* ]]; then
+    clone_github_repo "$src" "$workdir"
+  else
+    die "source not found or invalid GitHub spec: $src"
+  fi
+  echo "ready: $workdir (edit files then run: bash cloud-bootstrap.sh pack $workdir)"
+  (( run_digest == 1 )) && cmd_digest "$workdir"
+  return 0
 }
 
 cmd_pack() {
@@ -159,6 +226,7 @@ cmd_status() {
 
 case "${1:-}" in
   init) shift; cmd_init "$@" ;;
+  digest) shift; cmd_digest "$@" ;;
   pack) shift; cmd_pack "$@" ;;
   tools)
     shift
@@ -170,7 +238,7 @@ case "${1:-}" in
     ;;
   status) shift; cmd_status "$@" ;;
   *)
-    echo "Usage: bash cloud-bootstrap.sh <init|pack|tools|status> [args...]" >&2
+    echo "Usage: bash cloud-bootstrap.sh <init|digest|pack|tools|status> [args...]" >&2
     exit 1
     ;;
 esac
