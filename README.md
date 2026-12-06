@@ -11,7 +11,8 @@ DevBridge/
 │   └── apply-drive-patch.yml     # Drive .patch -> GitHub PR 自動作成
 ├── scripts/
 │   ├── drive_api.py              # 標準ライブラリのみの Google Drive API v3 ヘルパー
-│   ├── install_to_repo.py        # 任意のリポジトリへ 1 コマンドで導入/更新
+│   ├── install_to_repo.py        # 任意のリポジトリへ導入/差分確認/アンインストール
+│   ├── onboard_repo.py           # Drive フォルダ自動作成 & REPO_MAP_JSON 生成支援
 │   └── apply_local_patch.py      # コンフリクト時のローカル適用フォールバック
 ├── gas/
 │   └── Code.gs                   # 複数リポジトリ対応 GAS ポーラー（5分おき監視）
@@ -24,11 +25,17 @@ DevBridge/
 ## クイックスタート
 
 1. **初回セットアップ**: [docs/setup.md](docs/setup.md) に沿って Google Cloud OAuth Refresh Token・Drive フォルダ・GAS を設定します。
-2. **対象リポジトリへの導入（1 コマンド）**:
+2. **対象リポジトリへの導入・更新・確認（1 コマンド）**:
    ```bash
-   python scripts/install_to_repo.py C:\path\to\your-repo
+   python scripts/install_to_repo.py C:\path\to\your-repo          # 導入/更新
+   python scripts/install_to_repo.py C:\path\to\your-repo --check  # 差分・バージョン確認
+   python scripts/install_to_repo.py C:\path\to\your-repo --uninstall
    ```
-3. 対象リポジトリに GitHub Secrets を登録し、GAS の `REPO_MAP_JSON` に 1 行追加すれば連携開始です。
+3. **新規リポジトリのオンボーディング補助**:
+   ```bash
+   python scripts/onboard_repo.py --repo owner/your-repo --root-folder-id <DEVBRIDGE_ROOT_ID> --apply-snapshot-secret
+   ```
+   Drive フォルダ（`snapshot`/`outbox`/`processed`/`failed`）を自動作成し、GAS 用の `REPO_MAP_JSON` を出力します。
 
 ## テスト実行
 

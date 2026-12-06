@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DRIVE_API_PATH = ROOT / "scripts" / "drive_api.py"
 INSTALLER_PATH = ROOT / "scripts" / "install_to_repo.py"
 LOCAL_PATCH_SCRIPT = ROOT / "scripts" / "apply_local_patch.py"
+ONBOARD_SCRIPT = ROOT / "scripts" / "onboard_repo.py"
 
 
 def _load_module(name: str, path: Path):
@@ -104,7 +105,7 @@ class InstallerAndLocalPatchTests(unittest.TestCase):
         self._git(repo, "add", "hello.txt")
         self._git(repo, "commit", "-m", "initial")
 
-    def test_install_to_repo(self) -> None:
+    def test_install_check_and_uninstall(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td) / "sample-repo"
             repo.mkdir()
@@ -113,6 +114,19 @@ class InstallerAndLocalPatchTests(unittest.TestCase):
             self.assertTrue((repo / ".github/workflows/sync-drive-snapshot.yml").is_file())
             self.assertTrue((repo / ".github/workflows/apply-drive-patch.yml").is_file())
             self.assertTrue((repo / "tools/drive-bridge/drive_api.py").is_file())
+            self.assertTrue((repo / "tools/drive-bridge/devbridge.json").is_file())
+
+            chk_ok = subprocess.run([sys.executable, str(INSTALLER_PATH), str(repo), "--check"], capture_output=True, text=True)
+            self.assertEqual(chk_ok.returncode, 0, chk_ok.stdout)
+
+            (repo / "tools/drive-bridge/drive_api.py").write_text("# modified\n", encoding="utf-8")
+            chk_drift = subprocess.run([sys.executable, str(INSTALLER_PATH), str(repo), "--check"], capture_output=True, text=True)
+            self.assertEqual(chk_drift.returncode, 2)
+            self.assertIn("outdated", chk_drift.stdout)
+
+            subprocess.run([sys.executable, str(INSTALLER_PATH), str(repo), "--uninstall"], check=True)
+            self.assertFalse((repo / ".github/workflows/sync-drive-snapshot.yml").exists())
+            self.assertFalse((repo / "tools/drive-bridge").exists())
 
     def test_apply_plain_and_mbox_patches(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -144,6 +158,29 @@ class InstallerAndLocalPatchTests(unittest.TestCase):
             subprocess.run([sys.executable, str(LOCAL_PATCH_SCRIPT), str(mbox), "--repo", str(repo)], check=True)
             self.assertEqual((repo / "hello.txt").read_text(encoding="utf-8"), "line1\nmbox\n")
             self.assertEqual(self._git(repo, "log", "-1", "--format=%s"), "feat: mbox")
+
+
+class OnboardRepoTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.mod = _load_module("onboard_repo", ONBOARD_SCRIPT)
+
+    def test_build_repo_map_merges_existing(self) -> None:
+        merged = self.mod.build_repo_map('{"DevBridge":"u/DevBridge"}', "AppA", "u/AppA")
+        self.assertEqual(merged, {"DevBridge": "u/DevBridge", "AppA": "u/AppA"})
+
+    def test_ensure_repo_folders_reuses_and_creates(self) -> None:
+        ls_root = "ID  Name  Type  Size\n--  ----  ----  ----\nrepo123  AppA  folder  -\n"
+        ls_empty = "ID  Name  Type  Size\n--  ----  ----  ----\n"
+        side_effects = [
+            ls_root,
+            ls_empty, "Created folder: snapshot (ID: snap1)\n",
+            ls_empty, "Created folder: outbox (ID: out1)\n",
+            ls_empty, "Created folder: processed (ID: proc1)\n",
+            ls_empty, "Created folder: failed (ID: fail1)\n",
+        ]
+        with mock.patch.object(self.mod, "_run_cmd", side_effect=side_effects):
+            ids = self.mod.ensure_repo_folders("root1", "AppA")
+        self.assertEqual(ids, {"repo": "repo123", "snapshot": "snap1", "outbox": "out1", "processed": "proc1", "failed": "fail1"})
 
 
 if __name__ == "__main__":
