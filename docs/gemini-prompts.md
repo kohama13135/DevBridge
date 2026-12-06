@@ -1,0 +1,30 @@
+# Gemini アプリ / Google AI Studio 運用プロンプト集
+
+`DevBridge/<repo>/snapshot/latest-main.zip`（および `manifest.json`）を Gemini アプリや Google AI Studio に添付して、`outbox/` へ投入できる `.patch` を生成させるための定番プロンプトです。
+
+## 1. コード修正パッチ生成（基本テンプレート）
+
+以下をコピーして `[依頼内容]` を埋めて使います。
+
+```text
+添付の `latest-main.zip` は Git リポジトリの最新 `main` ブランチのスナップショットです。
+以下の依頼内容を実現する変更を作成し、**Git でそのまま適用可能な unified diff（`.patch` 形式）のみ**を出力してください。
+
+### 依頼内容
+[ここに実装・修正したい内容を記載]
+
+### 出力ルール（厳守）
+1. `diff --git a/<path> b/<path>` で始まる標準的な unified diff のみを 1 つのコードブロックで出力すること（前後の説明文は最小限）。
+2. 新規ファイルは `--- /dev/null` / `+++ b/<path>` 形式で記述すること。
+3. 既存のインデント・改行コード（LF）を維持し、変更箇所以外を書き換えないこと。
+4. ファイル末尾の改行欠落や不正確なコンテキスト行を避け、`git apply --check` が通る正確なハンクヘッダを出力すること。
+5. パッチ保存用の推奨ファイル名（例: `20261206-fix-login.patch`）を最後に 1 行で提案すること。
+```
+
+## 2. 運用フロー（3 ステップ）
+
+1. **読み込み**: Google ドライブの `DevBridge/<repo>/snapshot/latest-main.zip` を Gemini / AI Studio に添付して上記プロンプトを実行。
+2. **投入**: 出力された diff を `<name>.patch`（UTF-8 / LF）として保存し、`DevBridge/<repo>/outbox/` へアップロード。
+3. **自動 PR 化**: 最大 5 分以内に GAS ポーラーが検知し、GitHub 上で自動 PR 作成＋CI 実行が行われます。
+   - 失敗時は `DevBridge/<repo>/failed/<name>.patch.error.txt` に原因が出力されます。
+   - コンフリクト時はローカルで `python scripts/apply_local_patch.py <name>.patch --repo <path>` を使って手動適用できます。

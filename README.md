@@ -14,11 +14,13 @@ DevBridge/
 │   ├── install_to_repo.py        # 任意のリポジトリへ導入/差分確認/アンインストール
 │   ├── onboard_repo.py           # Drive フォルダ自動作成 & REPO_MAP_JSON 生成支援
 │   ├── doctor.py                 # 導入状態・CLI・Secrets・ワークフロー健全性チェック
+│   ├── refresh_token.py          # OAuth Refresh Token 再発行 & GitHub Secrets 一括更新
 │   └── apply_local_patch.py      # コンフリクト時のローカル適用フォールバック
 ├── gas/
 │   └── Code.gs                   # 複数リポジトリ対応 GAS ポーラー（5分おき監視）
 ├── docs/
-│   └── setup.md                  # 初回セットアップ & 新規リポジトリ追加手順
+│   ├── setup.md                  # 初回セットアップ & 新規リポジトリ追加手順
+│   └── gemini-prompts.md         # Gemini / AI Studio 向け .patch 生成プロンプト集
 └── tests/
     └── test_devbridge.py         # ユニット & ローカル E2E テスト
 ```
@@ -37,10 +39,12 @@ DevBridge/
    python scripts/onboard_repo.py --repo owner/your-repo --root-folder-id <DEVBRIDGE_ROOT_ID> --apply-snapshot-secret
    ```
    Drive フォルダ（`snapshot`/`outbox`/`processed`/`failed`）を自動作成し、GAS 用の `REPO_MAP_JSON` を出力します。
-4. **ヘルスチェック**:
+4. **ヘルスチェック & トークン更新**:
    ```bash
    python scripts/doctor.py --repo owner/your-repo
+   python scripts/refresh_token.py --repos owner/your-repo
    ```
+5. **Gemini / AI Studio での運用**: [docs/gemini-prompts.md](docs/gemini-prompts.md) のプロンプトで `.patch` を生成し、`outbox/` へアップロードします。
 
 ## テスト実行
 

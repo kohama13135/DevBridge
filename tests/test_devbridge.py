@@ -18,6 +18,7 @@ INSTALLER_PATH = ROOT / "scripts" / "install_to_repo.py"
 LOCAL_PATCH_SCRIPT = ROOT / "scripts" / "apply_local_patch.py"
 ONBOARD_SCRIPT = ROOT / "scripts" / "onboard_repo.py"
 DOCTOR_SCRIPT = ROOT / "scripts" / "doctor.py"
+REFRESH_SCRIPT = ROOT / "scripts" / "refresh_token.py"
 
 
 def _load_module(name: str, path: Path):
@@ -213,6 +214,21 @@ class DoctorTests(unittest.TestCase):
             _, ok, detail = self.mod.check_github_secrets("u/repo")
         self.assertTrue(ok)
         self.assertIn("all 5", detail)
+
+
+class RefreshTokenTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.mod = _load_module("refresh_token", REFRESH_SCRIPT)
+
+    def test_build_auth_url_and_exchange(self) -> None:
+        url = self.mod.build_auth_url("cid1", "http://127.0.0.1:8765/callback")
+        self.assertIn("client_id=cid1", url)
+        self.assertIn("access_type=offline", url)
+        self.assertIn("prompt=consent", url)
+
+        with mock.patch("urllib.request.urlopen", return_value=_FakeResponse(b'{"refresh_token":"rt_new"}')):
+            data = self.mod.exchange_code("cid1", "csec1", "code1", "http://127.0.0.1:8765/callback")
+        self.assertEqual(data["refresh_token"], "rt_new")
 
 
 if __name__ == "__main__":
