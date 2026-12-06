@@ -39,7 +39,7 @@ if sys.argv[3]: payload["scope"] = sys.argv[3]
 sys.stdout.write(json.dumps(payload))
 ' "$action" "$project" "$scope" \
     | curl -fsSL --connect-timeout 10 --max-time 60 \
-        -X POST -H "Content-Type: application/json" \
+        -H "Content-Type: application/json" \
         --data-binary @- "$DEVBRIDGE_API_URL"
 }
 
