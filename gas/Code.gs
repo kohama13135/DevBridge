@@ -280,6 +280,10 @@ function doGet(e) {
       return jsonOut_({ ok: true, path: parts.join('/'), name: file.getName(), size: file.getSize(), mimeType: file.getMimeType(), encoding: 'base64', content: b64 });
     }
 
+    if (action === 'gh_token') {
+      return jsonOut_(issueGitHubToken_(params.project || ''));
+    }
+
     return jsonOut_({ ok: false, error: 'Unknown action: ' + action });
   } catch (err) {
     return jsonOut_({ ok: false, error: String(err && err.message ? err.message : err) });
@@ -328,4 +332,53 @@ function doPost(e) {
   } catch (err) {
     return jsonOut_({ ok: false, error: String(err && err.message ? err.message : err) });
   }
+}
+
+function base64Url_(bytesOrStr) {
+  return Utilities.base64EncodeWebSafe(bytesOrStr).replace(/=+$/, '');
+}
+
+function createGitHubAppJwt_(appId, rawKey) {
+  const pem = String(rawKey).replace(/\\n/g, '\n').trim();
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64Url_(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const payload = base64Url_(JSON.stringify({ iat: now - 60, exp: now + 540, iss: String(appId) }));
+  const signingInput = header + '.' + payload;
+  const sig = Utilities.computeRsaSha256Signature(signingInput, pem);
+  return signingInput + '.' + base64Url_(sig);
+}
+
+function issueGitHubToken_(project) {
+  const props = PropertiesService.getScriptProperties();
+  const appId = props.getProperty('GH_APP_ID');
+  const installId = props.getProperty('GH_APP_INSTALLATION_ID');
+  const privateKey = props.getProperty('GH_APP_PRIVATE_KEY');
+  const repoMapRaw = props.getProperty('REPO_MAP_JSON');
+  if (!appId || !installId || !privateKey) {
+    return { ok: false, error: 'GitHub App properties not configured (GH_APP_ID, GH_APP_INSTALLATION_ID, GH_APP_PRIVATE_KEY).' };
+  }
+  if (!repoMapRaw) return { ok: false, error: 'REPO_MAP_JSON not configured.' };
+  const repoMap = JSON.parse(repoMapRaw);
+  if (!Object.prototype.hasOwnProperty.call(repoMap, project)) {
+    return { ok: false, error: 'Unknown project: ' + project };
+  }
+  const fullRepo = String(repoMap[project]);
+  const repoName = fullRepo.split('/').pop();
+  const jwt = createGitHubAppJwt_(appId, privateKey);
+  const resp = UrlFetchApp.fetch('https://api.github.com/app/installations/' + installId + '/access_tokens', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: ghHeaders_(jwt),
+    payload: JSON.stringify({
+      repositories: [repoName],
+      permissions: { contents: 'write', pull_requests: 'write' },
+    }),
+    muteHttpExceptions: true,
+  });
+  const code = resp.getResponseCode();
+  if (code !== 201) {
+    return { ok: false, error: 'GitHub token exchange failed (HTTP ' + code + '): ' + resp.getContentText() };
+  }
+  const data = JSON.parse(resp.getContentText());
+  return { ok: true, project: project, repo: fullRepo, token: data.token, expires_at: data.expires_at, permissions: data.permissions };
 }

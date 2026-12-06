@@ -7,6 +7,7 @@
 #   bash cloud-bootstrap.sh pack [workdir] [output.patch]
 #   bash cloud-bootstrap.sh tools [slim|core|<path-to-tar.gz>]
 #   bash cloud-bootstrap.sh drive <ls|get|push> [args...]
+#   bash cloud-bootstrap.sh gh-token <project>
 #   bash cloud-bootstrap.sh status [workdir]
 set -euo pipefail
 
@@ -314,7 +315,8 @@ cmd_drive() {
   case "$sub" in
     ls)
       local rel="${1:-}"
-      curl -fsSL --connect-timeout 10 --max-time 60 -G "$api_url" \
+      # shellcheck disable=SC2016
+  curl -fsSL --connect-timeout 10 --max-time 60 -G "$api_url" \
         --data-urlencode "token=$api_token" \
         --data-urlencode "action=list" \
         --data-urlencode "path=$rel" | python3 -c '
@@ -329,7 +331,8 @@ for f in d.get("files", []): print(f"{f[\"name\"]}\t{f[\"size\"]}B\t{f[\"updated
       local rel="${1:-}" out="${2:-}"
       [[ -n "$rel" ]] || die "Usage: drive get <path> [output_file]"
       [[ -n "$out" ]] || out="$(basename "$rel")"
-      curl -fsSL --connect-timeout 10 --max-time 60 -G "$api_url" \
+      # shellcheck disable=SC2016
+  curl -fsSL --connect-timeout 10 --max-time 60 -G "$api_url" \
         --data-urlencode "token=$api_token" \
         --data-urlencode "action=get" \
         --data-urlencode "path=$rel" | python3 -c '
@@ -366,12 +369,37 @@ print(f"uploaded: {d[\"project\"]}/outbox/{d[\"name\"]} ({d[\"size\"]}B, dispatc
   esac
 }
 
+cmd_gh_token() {
+  local project="${1:-}"
+  [[ -n "$project" ]] || die "Usage: eval \"\$(bash cloud-bootstrap.sh gh-token <project>)\""
+  local api_url="${DEVBRIDGE_API_URL:-}" api_token="${DEVBRIDGE_API_TOKEN:-}"
+  [[ -n "$api_url" && -n "$api_token" ]] || die "set DEVBRIDGE_API_URL and DEVBRIDGE_API_TOKEN first"
+  command -v curl >/dev/null 2>&1 || die "curl is required"
+  command -v python3 >/dev/null 2>&1 || die "python3 is required"
+
+  # shellcheck disable=SC2016
+  curl -fsSL --connect-timeout 10 --max-time 60 -G "$api_url" \
+    --data-urlencode "token=$api_token" \
+    --data-urlencode "action=gh_token" \
+    --data-urlencode "project=$project" | python3 -c '
+import json, shlex, sys
+d = json.load(sys.stdin)
+if not d.get("ok"): sys.exit("error: " + str(d.get("error", "unknown")))
+tok = shlex.quote(d["token"])
+print(f"export GH_TOKEN={tok}")
+print(f"export GITHUB_TOKEN={tok}")
+print("git config --global credential.helper '\''!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'\''")
+print(f"# issued 1h token for {d[\"repo\"]} (expires {d[\"expires_at\"]})", file=sys.stderr)
+'
+}
+
 case "${1:-}" in
   init) shift; cmd_init "$@" ;;
   ready) shift; cmd_ready "$@" ;;
   digest) shift; cmd_digest "$@" ;;
   pack) shift; cmd_pack "$@" ;;
   drive) shift; cmd_drive "$@" ;;
+  gh-token) shift; cmd_gh_token "$@" ;;
   tools)
     shift
     if [[ -n "${1:-}" && -f "${1:-}" ]]; then
