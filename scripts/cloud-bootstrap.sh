@@ -29,7 +29,7 @@ require_broker_env() {
 
 # Send JSON POST via stdin so DEVBRIDGE_API_TOKEN never appears in URLs or `ps` argv.
 broker_post() {
-  local action="$1" project="${2:-}" scope="${3:-write}"
+  local action="$1" project="${2:-}" scope="${3:-}"
   require_broker_env
   python3 -c '
 import json, os, sys
@@ -41,19 +41,6 @@ sys.stdout.write(json.dumps(payload))
     | curl -fsSL --connect-timeout 10 --max-time 60 \
         -H "Content-Type: application/json" \
         --data-binary @- "$DEVBRIDGE_API_URL"
-}
-
-configure_git_auth_and_identity() {
-  # In-memory credential helper scoped strictly to github.com (never writes token to disk).
-  # shellcheck disable=SC2016
-  git config --global credential.https://github.com.helper \
-    '!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'
-  if ! git config --global user.name >/dev/null 2>&1; then
-    git config --global user.name "${DEVBRIDGE_GIT_NAME:-DevBridge Cloud}"
-  fi
-  if ! git config --global user.email >/dev/null 2>&1; then
-    git config --global user.email "${DEVBRIDGE_GIT_EMAIL:-devbridge-cloud@users.noreply.github.com}"
-  fi
 }
 
 finalize_bin_dir() {
@@ -242,9 +229,11 @@ d = json.load(sys.stdin)
 if not d.get("ok"): sys.exit("error: " + str(d.get("error", "unknown")))
 tok = shlex.quote(d["token"])
 repo = shlex.quote(d["repo"])
+proj = shlex.quote(d["project"])
 print(f"export GH_TOKEN={tok}")
 print(f"export GITHUB_TOKEN={tok}")
 print(f"export DEVBRIDGE_REPO={repo}")
+print(f"export DEVBRIDGE_PROJECT={proj}")
 print("git config --global credential.https://github.com.helper '\''!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'\''")
 print("git config --global user.name >/dev/null 2>&1 || git config --global user.name \"${DEVBRIDGE_GIT_NAME:-DevBridge Cloud}\"")
 print("git config --global user.email >/dev/null 2>&1 || git config --global user.email \"${DEVBRIDGE_GIT_EMAIL:-devbridge-cloud@users.noreply.github.com}\"")
@@ -276,10 +265,13 @@ cmd_gh_start() {
     tools_pid=$!
   fi
 
-  local eval_out
-  eval_out="$(cmd_gh_token "$project" "--$scope")"
-  eval "$eval_out"
-  configure_git_auth_and_identity
+  # Reuse existing GH_TOKEN + DEVBRIDGE_REPO if already exported for this project;
+  # otherwise issue a fresh 1h token (also configures in-memory git credential helper).
+  if [[ -z "${GH_TOKEN:-}" || "${DEVBRIDGE_PROJECT:-}" != "$project" || -z "${DEVBRIDGE_REPO:-}" ]]; then
+    local eval_out
+    eval_out="$(cmd_gh_token "$project" "--$scope")"
+    eval "$eval_out"
+  fi
   clone_github_repo "$DEVBRIDGE_REPO" "$workdir"
   if [[ -n "$branch" ]]; then
     git -C "$workdir" checkout -B "$branch" -q
@@ -323,12 +315,12 @@ cmd_gh_pr() {
   # Fallback: GitHub REST API (no gh CLI required)
   local remote_url repo
   remote_url="$(git -C "$workdir" remote get-url origin)"
-  repo="$(echo "$remote_url" | sed -E 's#^https://github\.com/##; s#\.git$##')"
+  repo="$(echo "$remote_url" | sed -E 's#^https://github\.com/##; s#\.git/?$##; s#/$##')"
   python3 -c '
 import json, sys
 print(json.dumps({"title": sys.argv[1], "head": sys.argv[2], "base": sys.argv[3], "body": sys.argv[4]}))
 ' "$title" "$head_branch" "$base" "${body:-Created from cloud Linux via DevBridge.}" \
-    | curl -fsSL -X POST \
+    | curl -fsSL \
         -H "Authorization: Bearer $token" \
         -H "Accept: application/vnd.github+json" \
         -H "X-GitHub-Api-Version: 2022-11-28" \

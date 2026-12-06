@@ -87,9 +87,13 @@ function issueGitHubToken_(project, scope) {
     return { ok: false, error: 'Unknown project: ' + project };
   }
 
-  const fullRepo = String(repoMap[project]);
-  const repoName = fullRepo.split('/').pop();
-  const permissions = scope === 'read'
+  const fullRepo = String(repoMap[project] || '');
+  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(fullRepo)) {
+    return { ok: false, error: 'Invalid repo mapping for project: ' + project };
+  }
+  const repoName = fullRepo.split('/')[1];
+  const normScope = scope === 'read' ? 'read' : 'write';
+  const permissions = normScope === 'read'
     ? { contents: 'read' }
     : { contents: 'write', pull_requests: 'write' };
 
@@ -104,17 +108,17 @@ function issueGitHubToken_(project, scope) {
 
   const code = resp.getResponseCode();
   if (code !== 201) {
-    Logger.log('FAIL project=%s scope=%s http=%s', project, scope, code);
+    Logger.log('FAIL project=%s scope=%s http=%s', project, normScope, code);
     return { ok: false, error: 'GitHub token exchange failed (HTTP ' + code + ').' };
   }
 
   const data = JSON.parse(resp.getContentText());
-  Logger.log('ISSUE project=%s repo=%s scope=%s expires=%s', project, fullRepo, scope, data.expires_at);
+  Logger.log('ISSUE project=%s repo=%s scope=%s expires=%s', project, fullRepo, normScope, data.expires_at);
   return {
     ok: true,
     project: project,
     repo: fullRepo,
-    scope: scope === 'read' ? 'read' : 'write',
+    scope: normScope,
     token: data.token,
     expires_at: data.expires_at,
     permissions: data.permissions,
@@ -127,7 +131,10 @@ function doGet() {
 
 function doPost(e) {
   try {
-    const body = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {};
+    let body = {};
+    if (e && e.postData && e.postData.contents) {
+      try { body = JSON.parse(e.postData.contents); } catch (_) { return jsonOut_({ ok: false, error: 'Invalid JSON body.' }); }
+    }
     const authErr = checkApiToken_(body.token);
     if (authErr) {
       Logger.log('AUTH_FAIL action=%s', body.action || 'none');
