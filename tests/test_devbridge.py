@@ -280,6 +280,7 @@ class EnvPackTests(unittest.TestCase):
 
             (gdir / "GEMINI.md").write_text("# Global\nUse rg.\n", encoding="utf-8")
             (gdir / "config" / "rules" / "r1.md").write_text("# Rule 1\n", encoding="utf-8")
+            (gdir / "config" / "rules" / "windows-shell-privilege.md").write_text("# WinOnly\n", encoding="utf-8")
             (gdir / "config" / "agents" / "scout" / "agent.md").write_text("# Scout\n", encoding="utf-8")
             (gdir / "config" / "skills" / "demo" / "SKILL.md").write_text("# Demo Skill\n", encoding="utf-8")
             (home / ".local" / "bin" / "md-toc.py").write_text('"""Extract Markdown TOC."""\n', encoding="utf-8")
@@ -287,6 +288,9 @@ class EnvPackTests(unittest.TestCase):
 
             core, skills, manifest = self.mod.build_env_pack(gemini_dir=gdir, local_bin=home / ".local" / "bin", home_dir=home)
             self.assertIn("Global Rules", core)
+            self.assertIn("WinOnly", core)
+            self.assertNotIn("WinOnly", str(manifest["linux_md"]))
+            self.assertIn("Rule 1", str(manifest["linux_md"]))
             self.assertIn("`md-toc`: Extract Markdown TOC.", core)
             self.assertIn("`lizard`", core)
             self.assertIn("Demo Skill", skills)
@@ -295,10 +299,12 @@ class EnvPackTests(unittest.TestCase):
 
             out_dir = home / "out"
             written, changed1 = self.mod.write_env_pack(out_dir, core, skills, manifest)
-            self.assertEqual(len(written), 4)
-            self.assertEqual(changed1, 4)
+            self.assertEqual(len(written), 6)
+            self.assertEqual(changed1, 6)
             self.assertTrue(all(p.is_file() for p in written))
             self.assertTrue((out_dir / "prompts.md").is_file())
+            self.assertTrue((out_dir / "antigravity-env-linux.md").is_file())
+            self.assertTrue((out_dir / "cloud-bootstrap.sh").is_file())
             _, changed2 = self.mod.write_env_pack(out_dir, core, skills, manifest)
             self.assertEqual(changed2, 0)
 

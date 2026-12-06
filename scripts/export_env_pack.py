@@ -39,9 +39,29 @@ SKILLS_PREAMBLE = """# Antigravity Environment Pack (Skills & Workflows)
 Optional companion bundle to `antigravity-env-core.md`. Attach when tasks involve specific skills or multi-agent workflows.
 """
 
+LINUX_PREAMBLE = """# Antigravity Environment Pack (Linux Cloud)
+
+Lightweight pack for ephemeral Linux `x86_64` cloud VMs (**Cloud Antigravity** Ubuntu 24.04, **Gemini Task** Debian 12, **Google AI Studio Build**).
+Windows-only rules and `.exe` lists are excluded to save tokens. Ignore any Windows/PowerShell-specific notes in global rules.
+
+## Cloud Quick Start
+```bash
+# 1. Install token-efficient Linux CLIs (2-3s)
+curl -fsSL https://raw.githubusercontent.com/kohama13135/antigravity-cloud-tools/main/install.sh | bash -s -- --core
+export PATH="$HOME/.local/bin:$PATH"
+
+# 2. Unpack Drive snapshot/latest-main.zip into a git baseline & pack changes for outbox/
+bash cloud-bootstrap.sh init latest-main.zip /tmp/work
+# ... edit files in /tmp/work ...
+bash cloud-bootstrap.sh pack /tmp/work fix.patch
+```
+"""
+
+WINDOWS_ONLY_RULE_PREFIXES = ("windows-", "ps-")
+
 PROMPTS_MD = """# DevBridge Ready-to-Paste Prompts
 
-## 1. Gemini Gem (System Instructions)
+## 1. Gemini Gem (Chat + Docs Export -> GitHub PR)
 Attach `_env/antigravity-env-core.md` and `_env/workspace-index.md` as Gem knowledge, then set:
 > You are my development partner synced with GitHub via Google Drive (`DevBridge/`).
 > Follow all rules and CLI preferences in `antigravity-env-core.md`.
@@ -50,11 +70,11 @@ Attach `_env/antigravity-env-core.md` and `_env/workspace-index.md` as Gem knowl
 ## 2. Gemini Scheduled Actions (Daily Morning Brief)
 > Every morning at 8:30, check `@Google Docs` `DevBridge_Dashboard` and any Gmail messages with subject `[DevBridge] Patch failed`. Summarize active repos, latest commits, and any failed patches that need attention.
 
-## 3. Antigravity Cloud (Remote Agent Bootstrap)
-> Read `DevBridge/_env/antigravity-env-core.md` from Google Drive first and follow its rules and token-efficient CLI conventions for this session.
+## 3. Cloud Antigravity / Gemini Task (Linux VM Bootstrap)
+> Read `DevBridge/_env/antigravity-env-linux.md` from Google Drive first. Run `bash cloud-bootstrap.sh init <latest-main.zip> /tmp/work --tools slim` to set up the repo baseline and CLI tools. After making and verifying edits, run `bash cloud-bootstrap.sh pack /tmp/work` and save the `.patch` to `DevBridge/<Repo>/outbox/`.
 
-## 4. Google AI Studio (Context Attachment)
-Attach `_env/antigravity-env-core.md` + `<Repo>/snapshot/<Repo>__overview.md` (only 2 files) before starting a design or review session.
+## 4. Google AI Studio (Minimal 2-File Context)
+Attach `_env/antigravity-env-linux.md` + `<Repo>/snapshot/<Repo>__overview.md` (only 2 files) before starting a design or review session.
 """
 
 
@@ -112,13 +132,17 @@ def build_env_pack(
     lbin = local_bin or (home / ".local" / "bin")
 
     core_parts = [CORE_PREAMBLE.strip()]
+    linux_parts = [LINUX_PREAMBLE.strip()]
     skills_parts = [SKILLS_PREAMBLE.strip()]
     manifest_files: list[dict[str, object]] = []
 
-    def add_file(target_parts: list[str], title: str, path: Path, label: str) -> None:
+    def add_file(target_parts: list[str], title: str, path: Path, label: str, *, also_linux: bool = False) -> None:
         raw = path.read_text(encoding="utf-8", errors="replace")
         sanitized = sanitize_text(raw, home)
-        target_parts.append(_render_section(title, label, sanitized))
+        rendered = _render_section(title, label, sanitized)
+        target_parts.append(rendered)
+        if also_linux:
+            linux_parts.append(rendered)
         manifest_files.append({
             "label": label,
             "bytes": len(sanitized.encode("utf-8")),
@@ -127,17 +151,18 @@ def build_env_pack(
 
     global_md = gdir / "GEMINI.md"
     if global_md.is_file():
-        add_file(core_parts, "Global Rules (GEMINI.md)", global_md, "~/.gemini/GEMINI.md")
+        add_file(core_parts, "Global Rules (GEMINI.md)", global_md, "~/.gemini/GEMINI.md", also_linux=True)
 
     rules_dir = cfg / "rules"
     if rules_dir.is_dir():
         for md in sorted(rules_dir.glob("*.md")):
-            add_file(core_parts, f"Rule: {md.name}", md, f"~/.gemini/config/rules/{md.name}")
+            is_win = md.name.lower().startswith(WINDOWS_ONLY_RULE_PREFIXES)
+            add_file(core_parts, f"Rule: {md.name}", md, f"~/.gemini/config/rules/{md.name}", also_linux=not is_win)
 
     agents_dir = cfg / "agents"
     if agents_dir.is_dir():
         for md in sorted(agents_dir.glob("*/agent.md")):
-            add_file(core_parts, f"Agent: {md.parent.name}", md, f"~/.gemini/config/agents/{md.parent.name}/agent.md")
+            add_file(core_parts, f"Agent: {md.parent.name}", md, f"~/.gemini/config/agents/{md.parent.name}/agent.md", also_linux=True)
 
     helpers, binaries = scan_local_bin(lbin)
     if helpers or binaries:
@@ -170,12 +195,15 @@ def build_env_pack(
             skills_parts.append("\n" + "\n".join(wf_lines) + "\n")
 
     core_md = "\n".join(core_parts).rstrip() + "\n"
+    linux_md = "\n".join(linux_parts).rstrip() + "\n"
     skills_md = "\n".join(skills_parts).rstrip() + "\n"
     manifest: dict[str, object] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "generated_at": datetime.now(UTC).isoformat(),
         "core_bytes": len(core_md.encode("utf-8")),
+        "linux_bytes": len(linux_md.encode("utf-8")),
         "skills_bytes": len(skills_md.encode("utf-8")),
+        "linux_md": linux_md,
         "files": manifest_files,
         "cli_helpers": [name for name, _ in helpers],
         "cli_binaries": binaries,
@@ -228,11 +256,17 @@ def write_env_pack(
     workspace_md: str = "",
 ) -> tuple[list[Path], int]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    linux_md = str(manifest.pop("linux_md", ""))
     targets = [
         (out_dir / "antigravity-env-core.md", core_md),
         (out_dir / "antigravity-env-skills.md", skills_md),
         (out_dir / "prompts.md", PROMPTS_MD),
     ]
+    if linux_md:
+        targets.append((out_dir / "antigravity-env-linux.md", linux_md))
+    bootstrap_src = Path(__file__).resolve().parent / "cloud-bootstrap.sh"
+    if bootstrap_src.is_file():
+        targets.append((out_dir / "cloud-bootstrap.sh", bootstrap_src.read_text(encoding="utf-8")))
     if workspace_md:
         targets.append((out_dir / "workspace-index.md", workspace_md))
     changed = sum(1 for p, txt in targets if _write_if_changed(p, txt))
