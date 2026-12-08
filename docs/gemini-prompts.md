@@ -9,11 +9,9 @@ export DEVBRIDGE_API_URL="https://script.google.com/macros/s/<DEPLOYMENT_ID>/exe
 export DEVBRIDGE_API_TOKEN="<YOUR_API_TOKEN>"
 curl -fsSL https://raw.githubusercontent.com/kohama13135/DevBridge/main/scripts/cloud-bootstrap.sh -o /tmp/cb.sh
 
-# 1) Issue 1h token for all installed repos (in-memory only) + install tools + clone DevBridge only
+# 1) Issue 1h token for all installed repos (in-memory only) + parallel tools install + clone DevBridge only
 eval "$(bash /tmp/cb.sh gh-token)"
-bash /tmp/cb.sh tools core &
-bash /tmp/cb.sh gh-clone DevBridge /tmp/DevBridge --digest
-wait
+bash /tmp/cb.sh gh-clone DevBridge /tmp/DevBridge --tools core --digest
 ```
 
 Clone any other repository on-demand when needed:
@@ -43,4 +41,21 @@ bash /tmp/cb.sh gh-start <PROJECT> /tmp/work --read --digest
 
 ```bash
 bash /tmp/cb.sh gh-repos
+```
+
+## 4. Zero-Token Code Health & Deep Survey (On-Demand `uvx`)
+
+Run fast static checks before editing (add `--deep` to run `uvx lizard` + `uvx skylos`):
+
+```bash
+bash /tmp/cb.sh health /tmp/<REPO_NAME> --deep
+```
+
+Additional on-demand `uvx` analyzers available whenever `--tools core` or `full` is installed:
+
+```bash
+uvx code-review-graph update --brief   # repo architecture / impact / detect-changes
+uvx deptry .                           # Python unused/missing deps
+uvx complexipy .                       # Python cognitive complexity
+uvx tach check                         # Python module boundaries/cycles
 ```

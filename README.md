@@ -11,7 +11,8 @@ Fast, secure **GitHub App 1-hour token broker (GAS Web App)** + **Linux cloud bo
   - **`--read` / `--write` scope selection**: read-only sessions get `contents: read` only; write sessions get `contents: write, pull_requests: write`.
   - **POST-only JSON API**: `API_TOKEN` is sent via stdin POST body (never in URLs or `ps` arguments), protected with constant-time comparison and CacheService rate limiting.
   - **Zero Google Drive / Gmail / Docs scopes**: GAS manifest only requests `script.external_request`.
-- **Fast startup**: `gh-start` installs `antigravity-cloud-tools` (`rg`, `fd`, `jq`, `git-brief`, etc.) in parallel with token issuance and shallow `git clone --depth 1`.
+- **Fast startup**: `gh-start` / `gh-clone --tools slim|core|full` installs `antigravity-cloud-tools` (`rg`, `fd`, `jq`, `ruff`, `shellcheck`, `uv`, `git-brief`, etc.) in parallel with token issuance and shallow `git clone --depth 1`.
+- **Zero-token code health**: `digest` includes `scc`/`tokei` LOC & complexity summaries, and `health [--deep]` runs `ruff`, `shellcheck`, plus on-demand `uvx` analyzers (`lizard`, `skylos`).
 
 ## Quick Start (Cloud Linux)
 
@@ -46,6 +47,6 @@ Cloud Linux Sandbox ◀──(1h single-repo ghs_... token)──── GitHub A
 
 - `gas/Code.gs` — GAS Web App GitHub App token broker (~140 lines, zero Drive scopes).
 - `gas/appsscript.json` — Minimal GAS manifest (`script.external_request` only).
-- `scripts/cloud-bootstrap.sh` — Cloud Linux CLI (`gh-token`, `gh-start`, `gh-pr`, `gh-repos`, `init`, `ready`, `digest`, `tools`, `status`).
+- `scripts/cloud-bootstrap.sh` — Cloud Linux CLI (`gh-token`, `gh-clone`, `gh-start`, `gh-pr`, `gh-repos`, `init`, `ready`, `digest`, `health`, `tools`, `status`).
 - `docs/setup.md` — GitHub App & GAS Script Properties setup guide.
 - `docs/gemini-prompts.md` — Copy-paste prompt templates for cloud Linux sessions.

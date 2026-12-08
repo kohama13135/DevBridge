@@ -11,6 +11,7 @@
 #   bash cloud-bootstrap.sh init <owner/repo[@branch]|github-url> [workdir] [--tools slim|core|full] [--digest]
 #   bash cloud-bootstrap.sh ready [workdir] [--tools slim|core|full]
 #   bash cloud-bootstrap.sh digest [workdir] [max_lines_per_md]
+#   bash cloud-bootstrap.sh health [workdir] [--deep]
 #   bash cloud-bootstrap.sh tools [slim|core|full|<path-to-tar.gz>]
 #   bash cloud-bootstrap.sh status [workdir]
 set -euo pipefail
@@ -116,12 +117,26 @@ stream_remote_bundle() {
   return 1
 }
 
+mode_rank() {
+  case "${1:-}" in
+    slim) echo 1 ;;
+    core) echo 2 ;;
+    full) echo 3 ;;
+    *) echo 0 ;;
+  esac
+}
+
 install_tools() {
   local mode="${1:-core}" bundle="${2:-}"
-  export PATH="$HOME/.local/bin:$PATH"
-  if command -v rg >/dev/null 2>&1 && command -v git-brief >/dev/null 2>&1; then
-    echo "antigravity-cloud-tools already installed in $HOME/.local/bin" >&2
-    return 0
+  local bin_dir="${BIN_DIR:-$HOME/.local/bin}"
+  export PATH="$bin_dir:$PATH"
+  if [[ -z "$bundle" ]] && command -v rg >/dev/null 2>&1 && command -v git-brief >/dev/null 2>&1; then
+    local cur_mode=""
+    [[ -f "$bin_dir/.installed-mode" ]] && cur_mode="$(tr -d '[:space:]' < "$bin_dir/.installed-mode")"
+    if (( $(mode_rank "$cur_mode") >= $(mode_rank "$mode") )) && (( $(mode_rank "$mode") > 0 )); then
+      echo "antigravity-cloud-tools ($cur_mode) already installed in $bin_dir" >&2
+      return 0
+    fi
   fi
   if [[ -n "$bundle" && -f "$bundle" ]]; then
     install_bundle_tarball "$bundle" "$mode"
@@ -177,6 +192,17 @@ cmd_digest() {
   echo "# DevBridge Project Digest ($workdir)"
   if [[ -d "$workdir/.git" ]]; then
     echo "- HEAD: $(git -C "$workdir" log -1 --oneline 2>/dev/null || echo 'unknown')"
+  fi
+  if command -v scc >/dev/null 2>&1; then
+    echo ""
+    echo "## Complexity & LOC (scc)"
+    scc --no-cocomo --no-size "$workdir" 2>/dev/null | head -n 40 || true
+  elif command -v tokei >/dev/null 2>&1; then
+    echo ""
+    echo "## LOC (tokei)"
+    tokei --compact "$workdir" 2>/dev/null | head -n 40 || true
+  fi
+  if [[ -d "$workdir/.git" ]]; then
     echo ""
     echo "## Files (first 120)"
     git -C "$workdir" ls-files | head -n 120 | sed 's/^/- /'
@@ -281,7 +307,7 @@ cmd_gh_clone() {
 
 cmd_gh_start() {
   local project="${1:-}"
-  [[ -n "$project" ]] || die "Usage: bash cloud-bootstrap.sh gh-start <project> [workdir] [--read|--write] [--branch <name>] [--tools slim|core] [--digest]"
+  [[ -n "$project" ]] || die "Usage: bash cloud-bootstrap.sh gh-start <project> [workdir] [--read|--write] [--branch <name>] [--tools slim|core|full] [--digest]"
   shift
   local workdir="/tmp/devbridge-work" scope="write" branch="" tools_mode="core" run_digest=0
   while [[ $# -gt 0 ]]; do
@@ -372,7 +398,7 @@ print(d.get("html_url") or json.dumps(d))
 
 cmd_init() {
   local src="${1:-}"
-  [[ -n "$src" ]] || die "usage: cloud-bootstrap.sh init <owner/repo[@branch]|github-url> [workdir] [--tools slim|core] [--digest]"
+  [[ -n "$src" ]] || die "usage: cloud-bootstrap.sh init <owner/repo[@branch]|github-url> [workdir] [--tools slim|core|full] [--digest]"
   shift
   local workdir="/tmp/devbridge-work" tools_mode="" bundle_path="" run_digest=0
   while [[ $# -gt 0 ]]; do
@@ -413,6 +439,46 @@ cmd_ready() {
   export PATH="$HOME/.local/bin:$PATH"
 }
 
+cmd_health() {
+  local workdir="/tmp/devbridge-work" deep=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --deep) deep=1; shift ;;
+      *) workdir="$1"; shift ;;
+    esac
+  done
+  [[ -d "$workdir" ]] || die "workdir not found: $workdir"
+  export PATH="$HOME/.local/bin:$PATH"
+  echo "# DevBridge Code Health ($workdir)"
+  if command -v scc >/dev/null 2>&1; then
+    echo "## scc"
+    scc --no-cocomo --no-size "$workdir" 2>/dev/null | head -n 30 || true
+  elif command -v tokei >/dev/null 2>&1; then
+    echo "## tokei"
+    tokei --compact "$workdir" 2>/dev/null | head -n 30 || true
+  fi
+  if command -v ruff >/dev/null 2>&1 && find "$workdir" -maxdepth 3 -name '*.py' -print -quit 2>/dev/null | grep -q .; then
+    echo "## ruff"
+    ruff check "$workdir" || true
+  fi
+  if command -v shellcheck >/dev/null 2>&1; then
+    local -a sh_files=()
+    while IFS= read -r f; do sh_files+=("$f"); done < <(find "$workdir" -maxdepth 3 -name '*.sh' 2>/dev/null | sort)
+    if (( ${#sh_files[@]} > 0 )); then
+      echo "## shellcheck"
+      shellcheck "${sh_files[@]}" || true
+    fi
+  fi
+  if (( deep == 1 )) && command -v uvx >/dev/null 2>&1; then
+    echo "## lizard (complexity > 12, len > 60)"
+    uvx lizard -w -C 12 -L 60 "$workdir" 2>/dev/null | head -n 40 || true
+    if find "$workdir" -maxdepth 3 -name '*.py' -print -quit 2>/dev/null | grep -q .; then
+      echo "## skylos (dead code / SAST)"
+      uvx skylos "$workdir" 2>/dev/null | head -n 40 || true
+    fi
+  fi
+}
+
 cmd_status() {
   local workdir="${1:-/tmp/devbridge-work}"
   [[ -d "$workdir/.git" ]] || die "not a git repo: $workdir"
@@ -429,6 +495,7 @@ case "${1:-}" in
   init) shift; cmd_init "$@" ;;
   ready) shift; cmd_ready "$@" ;;
   digest) shift; cmd_digest "$@" ;;
+  health) shift; cmd_health "$@" ;;
   tools)
     shift
     if [[ -n "${1:-}" && -f "${1:-}" ]]; then
@@ -439,7 +506,7 @@ case "${1:-}" in
     ;;
   status) shift; cmd_status "$@" ;;
   *)
-    echo "Usage: bash cloud-bootstrap.sh <gh-token|gh-clone|gh-start|gh-pr|gh-repos|init|ready|digest|tools|status> [args...]" >&2
+    echo "Usage: bash cloud-bootstrap.sh <gh-token|gh-clone|gh-start|gh-pr|gh-repos|init|ready|digest|health|tools|status> [args...]" >&2
     exit 1
     ;;
 esac
