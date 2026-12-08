@@ -202,7 +202,11 @@ cmd_digest() {
     echo "## LOC (tokei)"
     tokei --compact "$workdir" 2>/dev/null | head -n 40 || true
   fi
-  if [[ -d "$workdir/.git" ]]; then
+  if command -v eza >/dev/null 2>&1; then
+    echo ""
+    echo "## Layout (eza -L 2)"
+    eza --tree -L 2 --git-ignore "$workdir" 2>/dev/null | head -n 100 || true
+  elif [[ -d "$workdir/.git" ]]; then
     echo ""
     echo "## Files (first 120)"
     git -C "$workdir" ls-files | head -n 120 | sed 's/^/- /'
@@ -370,6 +374,9 @@ cmd_gh_pr() {
     || die "create a feature branch first (currently on $head_branch)"
   [[ -n "$title" ]] || title="$(git -C "$workdir" log -1 --pretty=%s)"
 
+  if [[ -n "$(git -C "$workdir" status --porcelain)" ]]; then
+    echo "warning: uncommitted changes in $workdir (not included in push)" >&2
+  fi
   git -C "$workdir" push -u origin "$head_branch"
   if command -v gh >/dev/null 2>&1; then
     (cd "$workdir" && gh pr create --base "$base" --head "$head_branch" --title "$title" --body "${body:-Created from cloud Linux via DevBridge.}")
@@ -469,12 +476,28 @@ cmd_health() {
       shellcheck "${sh_files[@]}" || true
     fi
   fi
-  if (( deep == 1 )) && command -v uvx >/dev/null 2>&1; then
-    echo "## lizard (complexity > 12, len > 60)"
-    uvx lizard -w -C 12 -L 60 "$workdir" 2>/dev/null | head -n 40 || true
-    if find "$workdir" -maxdepth 3 -name '*.py' -print -quit 2>/dev/null | grep -q .; then
-      echo "## skylos (dead code / SAST)"
-      uvx skylos "$workdir" 2>/dev/null | head -n 40 || true
+  if command -v biome >/dev/null 2>&1 && [[ -f "$workdir/package.json" ]]; then
+    echo "## biome"
+    biome check "$workdir" 2>/dev/null | head -n 40 || true
+  fi
+  if (( deep == 1 )); then
+    if command -v uvx >/dev/null 2>&1; then
+      echo "## lizard (complexity > 12, len > 60)"
+      uvx lizard -w -C 12 -L 60 "$workdir" 2>/dev/null | head -n 40 || true
+      if find "$workdir" -maxdepth 3 -name '*.py' -print -quit 2>/dev/null | grep -q .; then
+        echo "## skylos (dead code / SAST)"
+        uvx skylos "$workdir" 2>/dev/null | head -n 40 || true
+        echo "## complexipy (cognitive complexity)"
+        uvx complexipy "$workdir" 2>/dev/null | head -n 30 || true
+      fi
+      if [[ -f "$workdir/pyproject.toml" ]]; then
+        echo "## deptry (Python deps)"
+        uvx deptry "$workdir" 2>/dev/null | head -n 30 || true
+      fi
+    fi
+    if [[ -f "$workdir/package.json" ]] && command -v npx >/dev/null 2>&1; then
+      echo "## knip (JS/TS unused)"
+      (cd "$workdir" && npx --yes knip --no-progress 2>/dev/null | head -n 40) || true
     fi
   fi
 }
@@ -482,8 +505,13 @@ cmd_health() {
 cmd_status() {
   local workdir="${1:-/tmp/devbridge-work}"
   [[ -d "$workdir/.git" ]] || die "not a git repo: $workdir"
-  git -C "$workdir" status --short
-  git -C "$workdir" diff --stat
+  export PATH="$HOME/.local/bin:$PATH"
+  if command -v git-brief >/dev/null 2>&1; then
+    git-brief "$workdir"
+  else
+    git -C "$workdir" status --short
+    git -C "$workdir" diff --stat
+  fi
 }
 
 case "${1:-}" in
